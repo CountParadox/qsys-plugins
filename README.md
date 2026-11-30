@@ -90,7 +90,7 @@ Status colours: green means live; amber means it's working but something is degr
 | Controllable Outlets | Outlets Q-SYS may switch: `all`, or a list such as `3` or `1,3,5-8`. The rest are read-only. An invalid list locks every outlet. **Lock any outlet feeding the Core or its network switch** |
 | Poll Interval | Seconds between status reads |
 
-- Enter the IP address, username and password on the plugin. They are saved in the design, and the password is shown as plain text, so use a PDU account limited to what Q-SYS needs, not a default login. It needs to read the phase load as well as switch outlets (Device User or above).
+- Enter the IP address, username and password on the plugin. APC's default login is username `apc`, password `apc`; change it on the PDU. The details are saved in the design, and the password is shown as plain text, so ideally use a separate PDU account limited to what Q-SYS needs. It needs to read the phase load as well as switch outlets (Device User or above).
 - The plugin keeps one SSH session open and sends one command at a time. Nothing is switched at startup or on reconnect, and commands are never retried or held while offline. After switching, the state is read back from the PDU.
 - A rejected login is not retried until the details change or **Reconnect** is pressed.
 - **Reboot** uses the PDU's own reboot duration for that outlet. **Online** stays lit if the PDU answers with an error or too few outlets; **Status** then shows why.
@@ -137,13 +137,15 @@ Needs Lua 5.3 (the Q-SYS Lua version) and node. On Windows: `scoop bucket add ve
 ### Against real devices, without a Core
 `tests/live/bridge.py` runs a plugin on the offline mock runtime and relays its WebSocket traffic to a real device (Python 3 standard library only). Examples:
 ```
-python tests/live/bridge.py 40 plugins/Lunatone-DALI2-IoT.qplug 192.168.60.14 Rows=1 @Group1Address=G4
-python tests/live/bridge.py 15 plugins/Shelly-Gen2.qplug 192.168.61.207 Switches=0 Inputs=0 "Presence Zones=1" Illuminance=true
+python tests/live/bridge.py 40 plugins/Lunatone-DALI2-IoT.qplug 192.168.1.60 Rows=1 @Group1Address=G4
+python tests/live/bridge.py 15 plugins/Shelly-Gen2.qplug 192.168.1.20 Switches=0 Inputs=0 "Presence Zones=1" Illuminance=true
 ```
 `Prop=value` sets a property, `@Control=value` sets a control before start, `--at SECONDS "SET Control Field Value"` / `--at SECONDS "PRESS Control"` acts while running, and `--log` prints every frame. The controls are printed at the end. Only add `--at` actions you mean to send to the real device.
 
+The IP addresses in these examples are placeholders: use your own device's address.
+
 `tests/live/apc.py` does the same for the APC plugin over SSH. It uses the system's `ssh`, which asks for the password itself. It does not test the Core's own SSH client. The first command only reads; the second switches outlet 3, waits 8 s, then switches it back:
 ```
-python tests/live/apc.py 192.168.60.36 USER
-python tests/live/apc.py 192.168.60.36 USER --switch 3
+python tests/live/apc.py 192.168.1.50 apc
+python tests/live/apc.py 192.168.1.50 apc --switch 3
 ```

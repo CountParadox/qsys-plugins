@@ -6,7 +6,7 @@ prints the plugin's controls at the end. Python 3 standard library only.
 
 usage: python tests/live/bridge.py SECONDS PLUGIN IP [Prop=value ...] [@Control=value ...]
            [--at T "SET Control Field Value" | --at T "PRESS Control"] [--log]
-e.g.   python tests/live/bridge.py 20 plugins/Shelly-Gen2.qplug 192.168.61.207 \
+e.g.   python tests/live/bridge.py 20 plugins/Shelly-Gen2.qplug 192.168.1.20 \
            Switches=0 Inputs=0 "Presence Zones=1" Illuminance=true
 """
 import base64, os, queue, shutil, socket, struct, subprocess, sys, threading, time
