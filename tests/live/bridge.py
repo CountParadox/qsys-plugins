@@ -5,11 +5,13 @@ relays its WebSocket traffic to the real device, drives the mock clock in real t
 prints the plugin's controls at the end. Python 3 standard library only.
 
 usage: python tests/live/bridge.py SECONDS PLUGIN IP [Prop=value ...] [@Control=value ...]
-           [--at T "SET Control Field Value" | --at T "PRESS Control"] [--log]
+           [--at T "SET Control Field Value" | --at T "PRESS Control"] [--log] [--http]
+--http also relays the plugin's HTTP GETs. Some plugins use GETs for commands.
 e.g.   python tests/live/bridge.py 20 plugins/Shelly-Gen2.qplug 192.168.1.20 \
            Switches=0 Inputs=0 "Presence Zones=1" Illuminance=true
 """
 import base64, os, queue, shutil, socket, struct, subprocess, sys, threading, time
+import urllib.error, urllib.request
 
 def ws_connect(host, port, path):
     s = socket.create_connection((host, int(port)), timeout=5)
@@ -33,19 +35,27 @@ def ws_send(s, data, opcode=1):
           bytes([0x80 | 126]) + struct.pack(">H", n) if n < 65536 else bytes([0x80 | 127]) + struct.pack(">Q", n))
     s.sendall(hdr + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
 
+def http_get(url, timeout):
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r: return r.status, r.read().decode(errors="replace")
+    except urllib.error.HTTPError as e: return e.code, e.read().decode(errors="replace")
+    except OSError: return 0, ""
+
 def main():
     args = sys.argv[1:]
     secs, plugin, ip = float(args[0]), args[1], args[2]
     rest, actions, show_log = args[3:], [], False
     props = []
+    env = {k: v for k, v in os.environ.items() if k != "BRIDGE_HTTP"}
     i = 0
     while i < len(rest):
         if rest[i] == "--at": actions.append((float(rest[i + 1]), rest[i + 2])); i += 3
         elif rest[i] == "--log": show_log = True; i += 1
+        elif rest[i] == "--http": env["BRIDGE_HTTP"] = "1"; i += 1
         else: props.append(rest[i]); i += 1
     lua = shutil.which("lua5.3") or shutil.which("lua53") or "lua"
     p = subprocess.Popen([lua, "tests/live/bridge.lua", plugin, ip] + props, stdin=subprocess.PIPE,
-                         stdout=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1)
+                         stdout=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1, env=env)
     lock = threading.Lock()
     def to_lua(line):
         with lock:
@@ -79,6 +89,11 @@ def main():
                 print(stamp(), f"socket {sid} closed: {e}", flush=True)
                 to_lua(f"CLOSED {sid}")
 
+    def relay_get(rid, timeout, url):
+        code, body = http_get(url, float(timeout))
+        if show_log: print(stamp(), f"<{rid} HTTP {code}", body[:300], flush=True)
+        to_lua(f"HTTP {rid} {code} {body}")
+
     def lua_out():
         for line in p.stdout:
             line = line.rstrip("\n")
@@ -96,6 +111,10 @@ def main():
                 s = socks.get(parts[1])
                 if show_log: print(stamp(), f">{parts[1]}", parts[2][:300], flush=True)
                 if s: ws_send(s, parts[2])
+            elif parts[0] == "HTTPGET":
+                rid, timeout, url = line.split(" ", 3)[1:]
+                print(stamp(), "GET", url, flush=True)
+                threading.Thread(target=relay_get, args=(rid, timeout, url), daemon=True).start()
             elif parts[0] == "CLOSE":
                 s = socks.pop(parts[1], None)
                 if s: s.close()
