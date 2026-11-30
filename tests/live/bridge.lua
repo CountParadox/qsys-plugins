@@ -19,6 +19,22 @@ function WebSocket.New()
   socks[s.id] = s
   return s
 end
+-- SSH data is hex so line breaks survive. The password is never passed on (see apc.py).
+Ssh = {}
+function Ssh.New()
+  nextId = nextId + 1
+  local s = { id = nextId, buffer = "", BufferLength = 0 }
+  function s:Connect(host, port, user) out("SSHOPEN", self.id, host, tostring(port), user) end
+  function s:Write(data) out("SSHSEND", self.id, (data:gsub(".", function(ch) return string.format("%02x", ch:byte()) end))) end
+  function s:Read(n)
+    local d = self.buffer:sub(1, n)
+    self.buffer = self.buffer:sub(n + 1); self.BufferLength = #self.buffer
+    return d
+  end
+  function s:Disconnect() out("SSHCLOSE", self.id) end
+  socks[s.id] = s
+  return s
+end
 HttpClient = {
   Download = function(t) out("LOG", "HTTP GET (not bridged)", t.Url) end,
   Upload = function(t) out("LOG", "HTTP " .. (t.Method or "POST") .. " (not bridged)", t.Url) end,
@@ -54,11 +70,16 @@ for line in io.lines() do
   if cmd == "TICK" then Q.advance(tonumber(rest) or 0.05)
   elseif cmd == "CONNECTED" and s then s.Connected(s)
   elseif cmd == "DATA" and s then s.Data(s, rest)
+  elseif cmd == "HEX" and s then
+    s.buffer = s.buffer .. rest:gsub("%x%x", function(h) return string.char(tonumber(h, 16)) end)
+    s.BufferLength = #s.buffer
+    s.Data(s)
   elseif cmd == "CLOSED" and s and s.Closed then s.Closed(s)
   elseif cmd == "SET" then
     local name, field, value = rest:match("^(%S+) (%S+) (.*)$")
-    Q.set(name, field, field == "Boolean" and (value == "true") or (tonumber(value) or value))
+    if field == "Boolean" then value = value == "true" else value = tonumber(value) or value end
+    Q.set(name, field, value)
   elseif cmd == "PRESS" then Q.press(rest)
-  elseif cmd == "DUMP" then dump()
+  elseif cmd == "DUMP" then dump(); out("DUMPED")
   elseif cmd == "QUIT" then break end
 end
