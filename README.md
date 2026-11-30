@@ -6,6 +6,7 @@ Q-SYS plugins and scripts that move building control (Shelly relays and switches
 |---|---|
 | `plugins/Shelly-Gen2.qplug` | Shelly Gen2/Gen3/Gen4/Pro device: switches, inputs (push, double, triple, long, hold), dimmer channels, covers, power and energy, Presence Gen4 occupancy and illuminance |
 | `plugins/Lunatone-DALI2-IoT.qplug` | Lunatone DALI-2 IoT gateway, or anything speaking its WebSocket protocol (e.g. the Atios SmartCore): DT6 LED, DT7 relays and DT8 colour (Tc, RGBW) by group, single fitting or broadcast; scenes; fault reporting |
+| `plugins/APC-Rack-PDU.qplug` | APC switched Rack PDU (`rpdu2g` firmware, written for the AP7920B): outlet on/off and reboot, outlet names, load in amps |
 | `examples/meeting-room.lua` | Room logic linking a Shelly wall switch to a DALI group (press = toggle, hold = dim, double = scene) |
 | `shelly-scripts/qsys-dali-fallback.js` | Runs on the Shelly: if Q-SYS stops sending heartbeats, the switch controls DALI directly. Needs a gateway with the REST API, so **not usable with the SmartCore** |
 | `docs/meeting-room-pilot.md` | Step-by-step pilot setup |
@@ -51,6 +52,19 @@ Shelly authentication must be **off**. Keep these devices on a controlled VLAN i
 | Kelvin Min / Max | Range of the Kelvin faders (default 2700-6500 K) |
 | Port | Gateway WebSocket port (80) |
 
+### APC Rack PDU properties
+| Property | Use |
+|---|---|
+| Outlets | Number of switched outlets (AP7920B = 8) |
+| Controllable Outlets | Outlets Q-SYS may switch: `all`, or a list such as `3` or `1,3,5-8`. The rest are read-only. An invalid list locks every outlet. **Lock any outlet feeding the Core or its network switch** |
+| Poll Interval | Seconds between status reads |
+
+- Enter the IP address, username and password on the plugin. They are saved in the design, and the password is shown as plain text, so use a PDU account limited to what Q-SYS needs, not a default login. It needs to read the phase load as well as switch outlets (Device User or above).
+- The plugin keeps one SSH session open and sends one command at a time. Nothing is switched at startup or on reconnect, and commands are never retried or held while offline. After switching, the state is read back from the PDU.
+- A rejected login is not retried until the details change or **Reconnect** is pressed.
+- **Reboot** uses the PDU's own reboot duration for that outlet. **Online** stays lit if the PDU answers with an error or too few outlets; **Status** then shows why.
+- Power (kW) is not shown: the AP7920B on site reports 0.00 kW at 2.6 A.
+
 ### Device types
 | DALI device type | Support |
 |---|---|
@@ -64,6 +78,7 @@ Each row shows its fittings' **Types** (e.g. `3x DT6`, `1x Relay`, `2x DT8 Tc`) 
 
 ## Status and limits
 - Shelly plugin 0.2.0 and DALI plugin 0.3.0 have been run against the real devices from a PC (`tests/live/bridge.py`, below): SmartCore scan (23 fittings, groups 2-5), group 4 level and readback, Presence Gen4 zone and illuminance, Shelly 1 Gen3 status. Not yet run on the Core.
+- APC plugin 0.1.0 has only been tested offline against simulated replies based on the AP89xx manual. It has **not** logged in to the real AP7920B (AOS 7.1.2, rpdu2g 7.1.3) or run on a Core. The PDU offers only an `ssh-rsa` host key, with `aes-ctr` and `hmac-sha2-256`; check that the Core's SSH client accepts that.
 - DT7 relays and DT8 colour are implemented to IEC 62386-208/-209 and tested against a simulated bus only: every fitting on site is DT6. Test them on real gear before relying on them.
 - Not yet supported: Shelly authentication, RGBW colour mode, Pro 3EM / Pro EM-50 meters, and DALI zones.
 
@@ -80,3 +95,9 @@ python tests/live/bridge.py 40 plugins/Lunatone-DALI2-IoT.qplug 192.168.60.14 Ro
 python tests/live/bridge.py 15 plugins/Shelly-Gen2.qplug 192.168.61.207 Switches=0 Inputs=0 "Presence Zones=1" Illuminance=true
 ```
 `Prop=value` sets a property, `@Control=value` sets a control before start, `--at SECONDS "SET Control Field Value"` / `--at SECONDS "PRESS Control"` acts while running, and `--log` prints every frame. The controls are printed at the end. Only add `--at` actions you mean to send to the real device.
+
+`tests/live/apc.py` does the same for the APC plugin over SSH. It uses the system's `ssh`, which asks for the password itself. It does not test the Core's own SSH client. The first command only reads; the second switches outlet 3, waits 8 s, then switches it back:
+```
+python tests/live/apc.py 192.168.60.36 USER
+python tests/live/apc.py 192.168.60.36 USER --switch 3
+```

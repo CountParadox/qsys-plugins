@@ -110,6 +110,29 @@ function Q.socket() return Q.sockets[#Q.sockets] end
 function Q.sent(s) s = s or Q.socket(); return cjson.decode(s.sent[#s.sent]) end
 function Q.recv(obj, s) s = s or Q.socket(); s.Data(s, cjson.encode(obj)) end
 
+-- Ssh -----------------------------------------------------------------------
+Ssh = {}
+Q.sshSessions = {}
+function Ssh.New()
+  local s = { sent = {}, buffer = "", BufferLength = 0 }
+  function s:Connect(host, port, user, password) self.host, self.port, self.user, self.password = host, port, user, password end
+  function s:Write(data) self.sent[#self.sent + 1] = data end
+  function s:Read(n)
+    local d = self.buffer:sub(1, n)
+    self.buffer = self.buffer:sub(n + 1); self.BufferLength = #self.buffer
+    return d ~= "" and d or nil
+  end
+  function s:Disconnect() self.closed = true end
+  Q.sshSessions[#Q.sshSessions + 1] = s
+  return s
+end
+function Q.ssh() return Q.sshSessions[#Q.sshSessions] end
+function Q.sshRecv(data, s)
+  s = s or Q.ssh()
+  s.buffer = s.buffer .. data; s.BufferLength = #s.buffer
+  s.Data(s)
+end
+
 -- Loader --------------------------------------------------------------------
 function Q.load(path, propOverrides)
   Controls, Properties = nil, nil
