@@ -68,4 +68,4 @@ Deploy (F5) to the Core. Each Status should go green. The DALI gateway shows "Sc
 ## Rooms with a Shelly wall switch (not this room)
 `examples/meeting-room.lua` links a Shelly input to a DALI group: short press toggles, hold dims, double press recalls a scene. It expects the input set to **Button** and the relay **Detached**. For a latching switch (input type **Switch**), the Shelly sends input state changes instead of push events and the script needs adapting.
 
-`shelly-scripts/qsys-dali-fallback.js` needs a gateway with the DALI-2 IoT REST API. The SmartCore doesn't have one, so the fallback can't be used with it as it stands.
+`shelly-scripts/qsys-dali-fallback.js` now talks to the SmartCore directly. It has only been tested offline. For its setup, and for a pilot using the Atios plugin, see [smartcore-pilot.md](smartcore-pilot.md). `examples/meeting-room.lua` expects a DALI component named `SmartCore DALI`. To use the script with this guide's Lunatone component, set `DALI_NAME` to `DALI Gateway`.
