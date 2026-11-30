@@ -6,6 +6,7 @@ Q-SYS plugins and scripts that move building control (Shelly relays and switches
 |---|---|
 | `plugins/Shelly-Gen2.qplug` | Shelly Gen2/Gen3/Gen4/Pro device: switches, inputs (push, double, triple, long, hold), dimmer channels, covers, power and energy |
 | `plugins/Atios-SmartCore-DALI.qplug` | Atios SmartCore: DALI group on/off, level, raise/lower, scenes, colour temperature (DT8), broadcast, built-in inputs 1-12, bus-scan detection |
+| `plugins/Zigbee2MQTT-Blinds.qplug` | Zigbee2MQTT blinds, directly over MQTT: open/stop/close, position, feedback, discovery, all-blinds control |
 | `examples/meeting-room.lua` | Room logic linking a Shelly wall switch to a DALI group (press = toggle, hold = dim, double = scene) |
 | `shelly-scripts/qsys-dali-fallback.js` | Runs on the Shelly: if Q-SYS stops sending heartbeats, the switch controls DALI on the SmartCore directly |
 | `docs/meeting-room-pilot.md` | Step-by-step pilot setup |
@@ -61,6 +62,20 @@ Shelly authentication must be **off**. Keep these devices on a controlled VLAN i
 | Built-in Inputs | Adds LEDs for SmartCore inputs 1-12 |
 
 Status colours: green means live; amber means it's working but something is degraded (the message says what); red means the SmartCore isn't responding.
+
+### Zigbee2MQTT Blinds properties
+| Property | Use |
+|---|---|
+| Blind Count | Number of blinds (1-32) |
+| Base Topic | Zigbee2MQTT base topic (default `zigbee2mqtt`) |
+| Debug Print | Prints MQTT topics and payloads for troubleshooting |
+
+Enter the broker details on the plugin's Setup page, turn on **Enable**, then pick or type each blind's Zigbee2MQTT friendly name. Position 100 is open. **In Emulate mode, Enable can move real blinds.**
+
+- The plugin has its own MQTT 3.1.1 client (QoS 0). It has no TLS, so the login crosses the network unencrypted. The password is visible on the Setup page and may be saved in the design file. Use a separate broker account and a trusted network.
+- Commands sent while offline are dropped, not queued.
+- For position feedback straight after connecting, turn on `retain` for each blind in Zigbee2MQTT. For per-blind online status, turn on availability.
+- Version 1.0.0 has only been tested offline. It has not yet been tested in Designer, on a Core or with a live broker.
 
 ## Status and limits
 - Version 0.2.0 has been tested offline only, against a mock Q-SYS runtime and a fake SmartCore. The first run on the Core is the meeting-room pilot.
