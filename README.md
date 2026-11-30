@@ -6,10 +6,13 @@ Q-SYS plugins and scripts that move building control (Shelly relays and switches
 |---|---|
 | `plugins/Shelly-Gen2.qplug` | Shelly Gen2/Gen3/Gen4/Pro device: switches, inputs (push, double, triple, long, hold), dimmer channels, covers, power and energy, Presence Gen4 occupancy and illuminance |
 | `plugins/Lunatone-DALI2-IoT.qplug` | Lunatone DALI-2 IoT gateway, or anything speaking its WebSocket protocol (e.g. the Atios SmartCore): DT6 LED, DT7 relays and DT8 colour (Tc, RGBW) by group, single fitting or broadcast; scenes; fault reporting |
+| `plugins/Atios-SmartCore-DALI.qplug` | Atios SmartCore: DALI group on/off, level, raise/lower, scenes, colour temperature (DT8), broadcast, built-in inputs 1-12, bus-scan detection |
+| `plugins/Zigbee2MQTT-Blinds.qplug` | Zigbee2MQTT blinds, directly over MQTT: open/stop/close, position, feedback, discovery, all-blinds control |
 | `examples/meeting-room.lua` | Room logic linking a Shelly wall switch to a DALI group (press = toggle, hold = dim, double = scene) |
-| `shelly-scripts/qsys-dali-fallback.js` | Runs on the Shelly: if Q-SYS stops sending heartbeats, the switch controls DALI directly. Needs a gateway with the REST API, so **not usable with the SmartCore** |
-| `docs/meeting-room-pilot.md` | Step-by-step pilot setup |
-| `tests/` | Offline tests against a mock Q-SYS runtime (`tests/run.sh`) |
+| `shelly-scripts/qsys-dali-fallback.js` | Runs on the Shelly: if Q-SYS stops sending heartbeats, the switch controls DALI on the SmartCore directly |
+| `docs/meeting-room-pilot.md` | Pilot setup for the actual room, using the Lunatone plugin |
+| `docs/smartcore-pilot.md` | Pilot setup using the Atios SmartCore plugin, including the Shelly fallback |
+| `tests/` | Offline tests against a mock Q-SYS runtime and a fake SmartCore (`tests/run.sh`) |
 
 ## How it works
 
@@ -18,11 +21,30 @@ Wall switch ─► Shelly input (Detached) ══ WebSocket ws://shelly/rpc ═�
                                                                      ║
 UCI touch panels ◄──────────────────────────────────────────►  Q-SYS Core (logic)
                                                                      ║
-DALI fittings ◄── DALI bus ◄── DALI-2 IoT gateway ◄══ WebSocket ═════╝
+DALI fittings ◄── DALI bus ◄── Atios SmartCore ◄═ ws://sc/ + HTTP ═══╝
 ```
 
-- **Shelly:** the plugin keeps one WebSocket open to each Shelly. The Shelly pushes status changes and button events down it immediately. Every 10 s the plugin re-reads the full status and drops and reopens the connection if the device has gone quiet for 35 s. If the WebSocket is down, commands are sent over HTTP instead. Nothing needs configuring on the Shelly except the input mode.
-- **DALI:** the plugin sends raw DALI frames over the gateway WebSocket (`ws://<gateway>/`, `daliFrame` messages): DAPC for levels, OFF, GO TO SCENE, and DT8 Tc for colour temperature, addressed to the group. On connect it scans short addresses 0-63 and reads each fitting's groups. It then reads back the level of every fitting in the configured groups every 5 s, plus 0.4 s and 2.5 s after each command. Group state is derived from the fittings (on if any is on, level = the highest). Polling is needed because the gateway only reports a client's own traffic: changes made from DALI Cockpit or Home Assistant are never pushed. The SmartCore has no REST API (`/info`, `/devices` and `/group/{n}/control` return 404).
+### Shelly
+The plugin keeps one WebSocket open to each Shelly. The Shelly pushes status changes and button events down it immediately. Every 10 s the plugin re-reads the full status, and it reconnects if the device has been silent for 35 s. If the WebSocket is down, commands are sent over HTTP instead. Nothing needs configuring on the Shelly except the input mode.
+
+### Atios SmartCore
+The plugin uses the same interface as Atios's own [Home Assistant integration](https://github.com/Atios-AG/homeassistant-smartcore):
+
+- **Commands** are raw DALI-2 frames: arc power for levels, plus OFF, GO TO LAST ACTIVE LEVEL, UP/DOWN, GO TO SCENE and the DT8 colour-temperature commands. They are sent as `daliFrame` on the DALI IP Interface socket `ws://<ip>/`, or as `POST /api/dali/iface` when the socket is down.
+- **Feedback.** The SmartCore echoes every frame on the bus as `daliMonitor`. That includes our own frames, the SmartCore's own accessories and other masters. The plugin applies each frame to a mirror of every fitting's level, using the same rules as the SmartCore firmware. Levels are read with QUERY ACTUAL LEVEL at start-up, after a reconnect, and after commands whose result the frame alone doesn't tell (a scene without a stored level, for example). A group's level is the highest level among its fittings.
+- **Names, groups and scenes** come from the SmartCore's device model (`GET /api/dali/nvm`), so they match what you set up in its DALI Configurator.
+- **Built-in inputs 1-12** come from `ws://<ip>/ws`, with a lease renewed every 10 s. This needs firmware 3.2.64 or newer and **no web password**.
+- **Bus scans.** While a scan is running, the SmartCore holds DALI-2 devices in quiescent mode. The plugin detects this, lights **Bus Scan** and pauses its commands.
+
+#### SmartCore requirements
+- **System → DALI → DALI IP Interface: ON.** Without it, control still works but there is no live feedback, so the plugin polls levels every 30 s. Status shows amber and says so.
+- **Q-SYS must be the only DALI IP Interface client.** The socket serves one client, and the newest connection takes it over. Don't run Home Assistant's Atios integration, DALI Cockpit, `tools/monitor.py`, or a second copy of this plugin against the same SmartCore. If something does take the socket over, the plugin notices within 15 s and reconnects. That kicks the other client off again, so the two will keep taking the socket from each other.
+- **Avoid firmware 3.2.2.** On that version the socket never streams; Status reports "firmware sends no DALI IP events".
+
+### Lunatone DALI-2 IoT plugin
+This is the other way to control a SmartCore. **Don't run it and the Atios plugin against the same SmartCore**, including in Emulate mode: they use the same single-client socket. The notes for the two plugins differ on whether the SmartCore reports other clients' changes. This still needs checking on site.
+
+- **DALI:** the plugin sends raw DALI frames over the gateway WebSocket (`ws://<gateway>/`, `daliFrame` messages): DAPC for levels, OFF, GO TO SCENE, and DT8 Tc for colour temperature, addressed to the group. On connect it scans short addresses 0-63 and reads each fitting's groups. It then reads back the level of every fitting in the configured groups every 5 s, plus 0.4 s and 2.5 s after each command. Group state is derived from the fittings (on if any is on, level = the highest). Polling is needed because the gateway only reports a client's own traffic: changes made from DALI Cockpit or Home Assistant are never pushed. The SmartCore has no Lunatone REST API (`/info`, `/devices` and `/group/{n}/control` return 404).
 - **Presence Gen4:** occupancy is in dynamic `presencezone:<id>` components that `Shelly.GetStatus` omits, so the plugin reads them with `Shelly.GetComponents` on connect and every 10 s, and also applies NotifyStatus updates.
 - **Addressing, groups and scenes** are set up in DALI Cockpit or the gateway's web UI. Q-SYS only calls groups and scenes.
 
@@ -43,7 +65,16 @@ Copy the `.qplug` files to `Documents\QSC\Q-Sys Designer\Plugins` and restart De
 
 Shelly authentication must be **off**. Keep these devices on a controlled VLAN instead.
 
-### DALI-2 IoT properties
+### Atios SmartCore DALI properties
+| Property | Use |
+|---|---|
+| Group Rows | How many group rows to show. Each row has a **DALI Group** number (0-15). The name is read from the SmartCore |
+| Tunable White | Adds a colour-temperature fader per row (DT8 Tc) |
+| Built-in Inputs | Adds LEDs for SmartCore inputs 1-12 |
+
+Status colours: green means live; amber means it's working but something is degraded (the message says what); red means the SmartCore isn't responding.
+
+### Lunatone DALI-2 IoT properties
 | Property | Use |
 |---|---|
 | Rows | How many control rows to show. Each row's **Address** is set on the plugin: `G0`-`G15` (or just `0`-`15`) for a group, `A0`-`A63` for one fitting (e.g. a relay), `BC` for broadcast |
@@ -62,10 +93,25 @@ Shelly authentication must be **off**. Keep these devices on a controlled VLAN i
 
 Each row shows its fittings' **Types** (e.g. `3x DT6`, `1x Relay`, `2x DT8 Tc`) and a **Fault** LED with detail (lamp failure, gear failure, or a fitting that has stopped answering). The bus scan on connect reads every fitting's groups, device types (including multi-type DALI-2 gear) and DT8 colour features; on site it takes about 25 s. Commands still go out during a scan. Failure status is re-read every 60 s, colour every 30 s.
 
+### Zigbee2MQTT Blinds properties
+| Property | Use |
+|---|---|
+| Blind Count | Number of blinds (1-32) |
+| Base Topic | Zigbee2MQTT base topic (default `zigbee2mqtt`) |
+| Debug Print | Prints MQTT topics and payloads for troubleshooting |
+
+Enter the broker details on the plugin's Setup page, turn on **Enable**, then pick or type each blind's Zigbee2MQTT friendly name. Position 100 is open. **In Emulate mode, Enable can move real blinds.**
+
+- The plugin has its own MQTT 3.1.1 client (QoS 0). It has no TLS, so the login crosses the network unencrypted. The password is visible on the Setup page and may be saved in the design file. Use a separate broker account and a trusted network.
+- Commands sent while offline are dropped, not queued.
+- For position feedback straight after connecting, turn on `retain` for each blind in Zigbee2MQTT. For per-blind online status, turn on availability.
+- Version 1.0.0 has only been tested offline. It has not yet been tested in Designer, on a Core or with a live broker.
+
 ## Status and limits
 - Shelly plugin 0.2.0 and DALI plugin 0.3.0 have been run against the real devices from a PC (`tests/live/bridge.py`, below): SmartCore scan (23 fittings, groups 2-5), group 4 level and readback, Presence Gen4 zone and illuminance, Shelly 1 Gen3 status. Not yet run on the Core.
 - DT7 relays and DT8 colour are implemented to IEC 62386-208/-209 and tested against a simulated bus only: every fitting on site is DT6. Test them on real gear before relying on them.
-- Not yet supported: Shelly authentication, RGBW colour mode, Pro 3EM / Pro EM-50 meters, and DALI zones.
+- Atios SmartCore plugin 0.2.0 has been tested offline only, against a mock Q-SYS runtime and a fake SmartCore. The first run on the Core is the meeting-room pilot.
+- **Not yet supported:** Shelly authentication, RGBW colour mode on Shelly devices, Pro 3EM / Pro EM-50 meters, DALI zones, and (Atios plugin only) single-address rows and named DALI-2 push-button events
 
 ## Tests
 ```
