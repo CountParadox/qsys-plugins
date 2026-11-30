@@ -13,8 +13,8 @@
 
 PluginInfo = {
   Name = "Daikin~Ducted AC (AirBase)",
-  Version = "0.1.0",
-  BuildVersion = "0.1.0.0",
+  Version = "0.1.1",
+  BuildVersion = "0.1.1.0",
   Id = "50324de7-091f-4824-8493-9381b581020f",
   Author = "qsys-plugins",
   Description = "Daikin ducted AC through the AirBase / SkyFi adapter (BRP15B61): power, mode, temperature, fan, zones and status",
@@ -234,11 +234,18 @@ if Controls then
     Controls.FilterSign.Boolean = (tonumber(s.filter_sign_info or "") or 0) ~= 0
   end
 
+  -- Same rules as Home Assistant: zones past the unit's zone count, or named "-", are not
+  -- in use, whatever their on/off value says.
+  local function zoneInUse(i, names, states)
+    local count = tonumber(model and model.en_zone or "")
+    return (states[i] or "") ~= "" and trim(names[i]) ~= "-" and (not count or i <= count)
+  end
+
   local function showZones()
     local z = last.zones
     local names, states = z and split(z.zone_name) or {}, z and split(z.zone_onoff) or {}
     for i = 1, ZONES do
-      local exists = states[i] ~= nil and states[i] ~= ""
+      local exists = zoneInUse(i, names, states)
       Controls["Zone" .. i .. "Name"].String = trim(names[i])
       Controls["Zone" .. i .. "On"].Boolean = exists and states[i] ~= "0"
       Controls["Zone" .. i .. "On"].IsDisabled = z ~= nil and not exists
@@ -388,7 +395,11 @@ if Controls then
     end)
     if not model then
       read("aircon/get_model_info", function(s)
-        if s then model = s; showSupported() end
+        if s then
+          model = s
+          showSupported()
+          if not pending() then showZones() end -- now that the zone count is known
+        end
       end)
     end
     pump()
@@ -532,11 +543,13 @@ if Controls then
       sendSetpoint()
       command(what, "aircon/get_zone_setting", "aircon/set_zone_setting", function(s)
         if not (s.zone_name and s.zone_onoff) then return nil, "the adapter did not report its zones" end
-        local states = split(s.zone_onoff)
-        if not states[i] or states[i] == "" then return nil, "not present on this unit" end
+        local names, states = split(s.zone_name), split(s.zone_onoff)
+        if not zoneInUse(i, names, states) then return nil, "not in use on this unit" end
         states[i] = on and "1" or "0"
         local anyOpen = false
-        for _, v in ipairs(states) do if v ~= "0" and v ~= "" then anyOpen = true end end
+        for n, v in ipairs(states) do
+          if v ~= "0" and zoneInUse(n, names, states) then anyOpen = true end
+        end
         if KEEP_OPEN and not anyOpen then return nil, "not closed, it is the last open zone" end
         -- Names (and zone temperatures, if any) go back exactly as received, already encoded.
         local query = "zone_name=" .. s.zone_name .. "&zone_onoff=" .. table.concat(states, "%3b")

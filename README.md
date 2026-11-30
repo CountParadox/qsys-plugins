@@ -100,14 +100,14 @@ Status colours: green means live; amber means it's working but something is degr
 ### Daikin Ducted AC (AirBase) properties
 | Property | Use |
 |---|---|
-| Zones | Zone rows to show (0-8). Names come from the adapter; rows the unit doesn't have are disabled |
+| Zones | Zone rows to show (0-8). Names come from the adapter; zones past the unit's zone count, or named `-` (unconfigured), are disabled |
 | Keep One Zone Open | On by default: the plugin refuses to close the last open zone. Turn it off only if the ductwork allows for that |
 | Poll Interval | Seconds between status reads. The adapter doesn't push updates, so changes at the wall controller appear at the next read |
 
 Enter the adapter's IP address on the plugin. There is no login, so keep the adapter on a controlled VLAN. To check that an adapter is this type, open `http://192.168.1.70/skyfi/common/basic_info` (with your adapter's address): it should answer `ret=OK`. Other Daikin adapters, without `/skyfi/` in the address, use different mode numbers and won't work.
 
 - Every write carries the unit's whole state, or every zone. The plugin reads the current state just before each write and changes only what was asked for. A change made at the wall controller in the moment between that read and the write can still be overwritten.
-- Choosing a mode doesn't turn the unit on. It brings back the temperature and fan speed saved for that mode, if the adapter reports them. The set temperature is limited to the unit's range and isn't used in Dry or Fan mode.
+- Choosing a mode doesn't turn the unit on (in Home Assistant it does). It brings back the temperature and fan speed saved for that mode, if the adapter reports them. The set temperature is limited to the unit's range and isn't used in Dry or Fan mode.
 - **Emulate mode controls the real AC.** Nothing is sent at startup or on reconnect. Commands are never retried or held while offline, and the state is read back after each one. If a write gets no reply, it may still have been applied; the read-back shows the result.
 - Only use a temperature while its **Valid** LED is on: without a reading, the value keeps its last number (or 0).
 - **Fault** lights for any non-zero error value from the adapter, and **Fault Detail** shows that value. Individual zone temperatures aren't supported, but are left unchanged when zones are switched.
@@ -140,7 +140,7 @@ Enter the broker details on the plugin's Setup page, turn on **Enable**, then pi
 ## Status and limits
 - Shelly plugin 0.2.0 and DALI plugin 0.3.0 have been run against the real devices from a PC (`tests/live/bridge.py`, below): SmartCore scan (23 fittings, groups 2-5), group 4 level and readback, Presence Gen4 zone and illuminance, Shelly 1 Gen3 status. Not yet run on the Core.
 - APC plugin 0.1.0 has only been tested offline against simulated replies based on the AP89xx manual. It has **not** logged in to the real AP7920B (AOS 7.1.2, rpdu2g 7.1.3) or run on a Core. The PDU offers only an `ssh-rsa` host key, with `aes-ctr` and `hmac-sha2-256`; check that the Core's SSH client accepts that.
-- Daikin plugin 0.1.0: reading has been tested from a PC against a real BRP15B61 (firmware 1.3.0, 8 zones): power, mode, fan, temperatures and zones. **No command has been sent to a real unit yet**: the write format follows [pydaikin](https://github.com/fredrike/pydaikin) and has only been tested against a simulated adapter. The fault display has not seen a real fault. Not yet run in Designer or on a Core. On the first Core run, check that switching a zone leaves the zone names unchanged (they are sent back already percent-encoded).
+- Daikin plugin 0.1.1: reading has been tested from a PC against a real BRP15B61 (firmware 1.3.0, 8 zones): power, mode, fan, temperatures and zones. **No command has been sent to a real unit yet**: the write format follows [pydaikin](https://github.com/fredrike/pydaikin), the library Home Assistant's Daikin integration uses, and has only been tested against a simulated adapter. The fault display has not seen a real fault. Not yet run in Designer or on a Core. On the first Core run, check that switching a zone leaves the zone names unchanged (they are sent back already percent-encoded).
 - DT7 relays and DT8 colour are implemented to IEC 62386-208/-209 and tested against a simulated bus only: every fitting on site is DT6. Test them on real gear before relying on them.
 - Atios SmartCore plugin 0.2.0 has been tested offline only, against a mock Q-SYS runtime and a fake SmartCore. The first run on the Core is the meeting-room pilot.
 - **Not yet supported:** Shelly authentication, RGBW colour mode on Shelly devices, Pro 3EM / Pro EM-50 meters, DALI zones, and (Atios plugin only) single-address rows and named DALI-2 push-button events

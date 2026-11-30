@@ -145,7 +145,7 @@ ok(query(2):find("zone_onoff=0%3b1%3b1%3b1", 1, true), "second zone builds on th
 Q.advance(1); drain()
 ok(not Controls.Zone1On.Boolean and Controls.Zone3On.Boolean and Controls.Zone4On.Boolean, "zones read back")
 Q.set("Zone6On", "Boolean", true); drain()
-ok(#writes == 2 and Controls.LastError.String:find("not present", 1, true), "missing zone")
+ok(#writes == 2 and Controls.LastError.String:find("not in use", 1, true), "missing zone")
 ac.zones.lztemp_c, ac.zones.lztemp_h = "20%3b20%3b20%3b20", "21%3b21%3b21%3b21"
 Q.set("Zone1On", "Boolean", true); drain()
 ok(query():find("&lztemp_c=20%3b20%3b20%3b20&lztemp_h=21%3b21%3b21%3b21", 1, true), "zone temperatures kept")
@@ -161,6 +161,23 @@ connect({ ["Keep One Zone Open"] = false })
 ac.zones.zone_onoff = "1%3b0%3b0%3b0"
 Q.set("Zone1On", "Boolean", false); drain()
 ok(query():find("zone_onoff=0%3b0%3b0%3b0", 1, true), "allowed when the property is off")
+
+-- Zones named "-" or past the unit's zone count are not in use, and do not count as open.
+start()
+ac.zones.zone_name = "%41%3b%2d%3b%43%3b%44"
+ac.zones.zone_onoff = "1%3b1%3b0%3b1"
+ac.model.en_zone = "3"
+drain()
+ok(Controls.Zone1On.Boolean and not Controls.Zone1On.IsDisabled, "zone in use")
+for _, name in ipairs({ "Zone2On", "Zone4On" }) do
+  ok(Controls[name].IsDisabled and not Controls[name].Boolean, name .. " not in use")
+  Q.set(name, "Boolean", true); drain()
+  ok(#writes == 0 and Controls.LastError.String:find("not in use", 1, true), name .. " refused")
+end
+Q.set("Zone1On", "Boolean", false); drain()
+ok(#writes == 0 and Controls.LastError.String:find("last open zone", 1, true), "unused zones do not count as open")
+Q.set("Zone3On", "Boolean", true); drain()
+ok(query():find("zone_onoff=1%3b1%3b1%3b1", 1, true), "unused zones written back unchanged")
 
 -- A command made during a poll: the older reply does not undo it, and it goes next.
 connect()
