@@ -109,7 +109,7 @@ ok(Controls.Position.Value == 100, "another queue's time is ignored")
 -- Album art
 ok(#Q.http == 1, "one art download")
 local art = Q.http[1]
-ok(art.Url == "http://192.0.2.20:8095/imageproxy?path=%252Fart%252Fdiscovery%2520cover.jpg&provider=filesystem_local&size=300",
+ok(art.Url == "http://192.0.2.20:8095/imageproxy?path=%252Fart%252Fdiscovery%2520cover.jpg&provider=filesystem_local&size=256",
   "image proxy URL, path encoded twice: " .. art.Url)
 ok(art.Headers.Authorization == "Bearer secret-token", "token sent to the server's own image proxy")
 Q.httpReply("imageproxy", 200, "JPEGDATA")
@@ -137,6 +137,14 @@ ok(Controls.AlbumArt.Legend:find("OLDPICTURE", 1, true) == nil and not Controls.
   "a late download for the previous track is ignored")
 while #Q.http > 0 do Q.httpReply("", 404, "") end
 ok(Controls.AlbumArt.Legend == "", "art cleared when it cannot be fetched")
+
+-- Stopped: the position goes back to the start, whatever the server still holds.
+event("queue_updated", "lounge", queue("lounge", { state = "idle", current_item = TRACK, elapsed_time = 85342 }))
+event("player_updated", "lounge", player("lounge", "Lounge"))
+ok(Controls.Position.Value == 0 and Controls.PositionText.String == "0:00 / 5:20" and Controls.Title.String == "One More Time",
+  "stopped shows the start of the track")
+event("player_updated", "lounge", player("lounge", "Lounge", { playback_state = "playing" }))
+while #Q.http > 0 do Q.httpReply("", 404, "") end
 
 -- Transport, volume and queue commands --------------------------------------
 local function pressed(name, command, check)
@@ -318,7 +326,7 @@ start()
 ready({ schema = 31 })
 local img = { type = "thumb", path = "https://cdn.example/a.jpg", provider = "spotify", remotely_accessible = true, proxy_id = "abc123" }
 event("queue_updated", "lounge", queue("lounge", { current_item = { name = "X", duration = 60, image = img } }))
-ok(Q.http[1].Url == "http://192.0.2.20:8095/imageproxy/abc123?size=300", "image proxy by id")
+ok(Q.http[1].Url == "http://192.0.2.20:8095/imageproxy/abc123?size=256", "image proxy by id")
 Q.httpReply("imageproxy/abc123", 404, "")
 ok(Q.http[1].Url:find("imageproxy?path=https%253A%252F%252Fcdn.example%252Fa.jpg&provider=spotify", 1, true), "then by path")
 Q.httpReply("imageproxy%?path", 0, "")
@@ -326,7 +334,7 @@ ok(Q.http[1].Url == "https://cdn.example/a.jpg" and Q.http[1].Headers.Authorizat
 Q.httpReply("cdn.example", 200, "PNG")
 ok(Q.json.decode(Controls.AlbumArt.Legend).IconData == "UE5H" and Controls.ArtURL.String == "https://cdn.example/a.jpg", "fallback art shown")
 
-start({ ["Art Size (px)"] = 0, ["Presets"] = 0, ["Port"] = 8096 })
+start({ ["Art Size (px)"] = "Off", ["Presets"] = 0, ["Port"] = 8096 })
 ok(s.port == 8096 and Controls.Preset1Play == nil, "port and preset count from properties")
 ready()
 event("queue_updated", "lounge", queue("lounge", { current_item = TRACK }))

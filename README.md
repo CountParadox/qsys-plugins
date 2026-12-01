@@ -127,7 +127,7 @@ Enter the broker details on the plugin's Setup page, turn on **Enable**, then pi
 |---|---|
 | Presets | Preset rows (0-16). Each has a name, a media URI and a **Play** button that replaces the queue with it. **Store** copies the item selected in the library list into the preset |
 | Library Items | Most items listed at once (default 100). Use **Search** to narrow the list |
-| Art Size (px) | Album art size asked from the server (default 300). 0 turns art off; the **Art URL** text is still filled in |
+| Art Size (px) | Album art size asked from the server: 80, 160, 256 (default), 512 or 1024, the sizes the server offers. Off stops the download; the **Art URL** text is still filled in |
 | Port | Server port (8095) |
 
 One plugin block controls one player. Add a block per player or zone.
@@ -142,7 +142,7 @@ Setup: enter the server address, then an **access token**. Music Assistant 2.7 a
 Nothing is sent to the server from saved control states when the design starts, and commands are not held while the server is unreachable.
 
 ## Status and limits
-- Music Assistant plugin 0.1.0 has been tested offline only, against a simulated server whose messages follow the [Music Assistant client and models](https://github.com/music-assistant) source. It has **not** been run against a real server, in Designer or on a Core. To check on the first real run: that the access token is accepted, and that the album art appears (the image proxy is sent the token, but whether it needs it has not been confirmed). The library list shows library items only; it does not search streaming providers.
+- Music Assistant plugin 0.1.1: reading has been tested from a PC against a real server (2.10.14, API 65): token sign-in, player list, now playing, and the library lists. The album art URL the plugin builds was fetched from that server by hand; the image proxy there needs no token and only offers the sizes in the **Art Size** property. **No playback command has been sent to a real server yet**: play, volume, seek and the rest have only been tested against a simulated server whose messages follow the [Music Assistant client and models](https://github.com/music-assistant) source. Showing the art on a button has not been tried in Designer, and the plugin has not run on a Core. The library list shows library items only; it does not search streaming providers.
 - Shelly plugin 0.2.0 and DALI plugin 0.3.0 have been run against the real devices from a PC (`tests/live/bridge.py`, below): SmartCore scan (23 fittings, groups 2-5), group 4 level and readback, Presence Gen4 zone and illuminance, Shelly 1 Gen3 status. Not yet run on the Core.
 - APC plugin 0.1.0 has only been tested offline against simulated replies based on the AP89xx manual. It has **not** logged in to the real AP7920B (AOS 7.1.2, rpdu2g 7.1.3) or run on a Core. The PDU offers only an `ssh-rsa` host key, with `aes-ctr` and `hmac-sha2-256`; check that the Core's SSH client accepts that.
 - DT7 relays and DT8 colour are implemented to IEC 62386-208/-209 and tested against a simulated bus only: every fitting on site is DT6. Test them on real gear before relying on them.
@@ -162,6 +162,11 @@ python tests/live/bridge.py 40 plugins/Lunatone-DALI2-IoT.qplug 192.168.1.60 Row
 python tests/live/bridge.py 15 plugins/Shelly-Gen2.qplug 192.168.1.20 Switches=0 Inputs=0 "Presence Zones=1" Illuminance=true
 ```
 `Prop=value` sets a property, `@Control=value` sets a control before start, `--at SECONDS "SET Control Field Value"` / `--at SECONDS "PRESS Control"` acts while running, and `--log` prints every frame. The controls are printed at the end. Only add `--at` actions you mean to send to the real device.
+
+The Music Assistant plugin takes its token as a control. Without `--at` this only reads (album art is not downloaded on this path):
+```
+python tests/live/bridge.py 10 plugins/Music-Assistant.qplug 192.168.1.80 "@Token=<access token>" "@Player=Lounge"
+```
 
 The IP addresses in these examples are placeholders: use your own device's address.
 

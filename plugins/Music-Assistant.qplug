@@ -14,8 +14,8 @@
 
 PluginInfo = {
   Name = "Music Assistant~Player",
-  Version = "0.1.0",
-  BuildVersion = "0.1.0.0",
+  Version = "0.1.1",
+  BuildVersion = "0.1.1.0",
   Id = "7d0b6c1e-5f0a-4c53-9a43-2e8f0c6b91d4",
   Author = "qsys-plugins",
   Description = "Music Assistant player: now playing, album art, transport, volume, and playing playlists, radio and library items",
@@ -51,8 +51,8 @@ function GetProperties()
     { Name = "Presets", Type = "integer", Min = 0, Max = 16, Value = 8 },
     -- Most library items listed at once. Narrow the list with Search.
     { Name = "Library Items", Type = "integer", Min = 10, Max = 500, Value = 100 },
-    -- Album art width and height asked from the server. 0 turns album art off.
-    { Name = "Art Size (px)", Type = "integer", Min = 0, Max = 1000, Value = 300 },
+    -- Album art width and height asked from the server, which only offers these sizes.
+    { Name = "Art Size (px)", Type = "enum", Choices = { "Off", "80", "160", "256", "512", "1024" }, Value = "256" },
     { Name = "Port", Type = "integer", Min = 1, Max = 65535, Value = 8095 },
     { Name = "Debug", Type = "boolean", Value = false },
   }
@@ -214,7 +214,7 @@ if Controls then
 
   local PRESETS = Properties["Presets"].Value
   local LIB_LIMIT = Properties["Library Items"].Value
-  local ART_SIZE = Properties["Art Size (px)"].Value
+  local ART_SIZE = tonumber(Properties["Art Size (px)"].Value) or 0 -- 0: art off
   local PORT = Properties["Port"].Value
   local DEBUG = Properties["Debug"].Value
   local RECONNECT_S, PING_S, HOLD_S, VOLUME_S, ART_TIMEOUT_S = 5, 30, 2, 0.2, 10
@@ -371,12 +371,13 @@ if Controls then
     local img = item and imageOf(item)
     if img and type(img.path) == "string" and img.path ~= "" then
       local base = "http://" .. host .. ":" .. PORT .. "/imageproxy"
+      local size = ART_SIZE > 0 and ART_SIZE or 256
       if schema >= PROXY_ID_SCHEMA and type(img.proxy_id) == "string" and img.proxy_id ~= "" then
-        urls[#urls + 1] = base .. "/" .. urlEncode(img.proxy_id) .. "?size=" .. ART_SIZE
+        urls[#urls + 1] = base .. "/" .. urlEncode(img.proxy_id) .. "?size=" .. size
       end
       -- The server expects the path encoded twice.
       urls[#urls + 1] = base .. "?path=" .. urlEncode(urlEncode(img.path)) .. "&provider="
-        .. urlEncode(str(img.provider)) .. "&size=" .. ART_SIZE
+        .. urlEncode(str(img.provider)) .. "&size=" .. size
       if img.remotely_accessible == true and img.path:find("^https?://") then urls[#urls + 1] = img.path end
     end
     local direct = media and media.image_url
@@ -464,6 +465,7 @@ if Controls then
     else elapsed, stamp = num(p.elapsed_time), p.elapsed_time_last_updated end
     local key = table.concat({ str(elapsed), str(stamp), state, Controls.Title.String }, "|")
     if key ~= posKey then posKey, posBase, posAt = key, elapsed or 0, os.time() end
+    if state == "idle" then posBase = 0 end -- stopped: the server's figure is left over from the last play
     posDuration = num(media and media.duration) or num(item and item.duration) or 0
     posPlaying = state == "playing"
     showPosition()

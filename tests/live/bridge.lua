@@ -50,7 +50,8 @@ end
 local sets = {}
 for k, v in pairs(props) do if k:sub(1, 1) == "@" then sets[k:sub(2)] = v; props[k] = nil end end
 Q.load(plugin, props)
-Controls.IPAddress.String = ip
+local address = Controls.IPAddress or Controls.Host
+address.String = ip
 for k, v in pairs(sets) do Controls[k].String = tostring(v) end
 Q.run(plugin)
 
@@ -60,7 +61,7 @@ local function dump()
   table.sort(names)
   for _, name in ipairs(names) do
     local c = Controls[name]
-    out("CTL", name, "value=" .. tostring(c.Value), "string=" .. tostring(c.String))
+    out("CTL", name, "value=" .. tostring(c.Value), "string=" .. (name == "Token" and "(hidden)" or tostring(c.String)))
   end
 end
 
