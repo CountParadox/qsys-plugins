@@ -13,8 +13,8 @@
 
 PluginInfo = {
   Name = "Daikin~Ducted AC (AirBase)",
-  Version = "0.1.1",
-  BuildVersion = "0.1.1.0",
+  Version = "0.1.2",
+  BuildVersion = "0.1.2.0",
   Id = "50324de7-091f-4824-8493-9381b581020f",
   Author = "qsys-plugins",
   Description = "Daikin ducted AC through the AirBase / SkyFi adapter (BRP15B61): power, mode, temperature, fan, zones and status",
@@ -158,7 +158,7 @@ if Controls then
   local KEEP_OPEN = Properties["Keep One Zone Open"].Value
   local POLL_S = Properties["Poll Interval (s)"].Value
   local DEBUG = Properties["Debug"].Value
-  local TIMEOUT_S, SETTLE_S, SETPOINT_S, MAX_MISSES = 5, 1, 0.5, 2
+  local TIMEOUT_S, SETTLE_S, SETPOINT_S, MAX_MISSES = 10, 1, 0.5, 2 -- some replies take over 3 s
 
   local function dbg(...) if DEBUG then print("[Daikin]", ...) end end
   local function trim(s) return tostring(s or ""):match("^%s*(.-)%s*$") end

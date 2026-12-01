@@ -11,7 +11,7 @@ e.g.   python tests/live/bridge.py 20 plugins/Shelly-Gen2.qplug 192.168.1.20 \
            Switches=0 Inputs=0 "Presence Zones=1" Illuminance=true
 """
 import base64, os, queue, shutil, socket, struct, subprocess, sys, threading, time
-import urllib.error, urllib.request
+import http.client, urllib.error, urllib.request
 
 def ws_connect(host, port, path):
     s = socket.create_connection((host, int(port)), timeout=5)
@@ -39,7 +39,7 @@ def http_get(url, timeout):
     try:
         with urllib.request.urlopen(url, timeout=timeout) as r: return r.status, r.read().decode(errors="replace")
     except urllib.error.HTTPError as e: return e.code, e.read().decode(errors="replace")
-    except OSError: return 0, ""
+    except (OSError, http.client.HTTPException) as e: return 0, f"{type(e).__name__}: {e}"
 
 def main():
     args = sys.argv[1:]
@@ -90,7 +90,11 @@ def main():
                 to_lua(f"CLOSED {sid}")
 
     def relay_get(rid, timeout, url):
+        start = time.time()
         code, body = http_get(url, float(timeout))
+        if code == 0:
+            print(stamp(), f"GET {rid} failed after {time.time() - start:.2f} s: {body}", flush=True)
+            body = ""
         if show_log: print(stamp(), f"<{rid} HTTP {code}", body[:300], flush=True)
         to_lua(f"HTTP {rid} {code} {body}")
 
