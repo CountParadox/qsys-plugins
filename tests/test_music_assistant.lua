@@ -366,7 +366,7 @@ ok(m and m.args.limit == 100 and m.args.search == nil and m.args.media_types[1] 
   "asks for the recently played items, artists left out")
 reply(m, RECENT)
 ok(Controls.Tile1Name.String == "Roar" and Controls.Tile3Name.String == "Home" and Controls.Tile4Name.String == "Perfect", "tile names")
-ok(Controls.PageText.String == "1 / 2", "page count")
+ok(Controls.PageText == nil and Controls.RepeatNext == nil, "no paging or repeat button")
 ok(Controls.Tile1Art.Legend == "Roar", "a tile shows its name until the picture arrives")
 ok(#Q.http == 3 and Q.http[1].Url == "http://192.0.2.20:8095/imageproxy/p1?size=256", "tile art at a size that covers a tile, none for an item without a picture")
 Q.httpReply("imageproxy/p1", 200, "ONE")
@@ -382,26 +382,20 @@ m = sent()
 ok(#s.sent == n + 1 and m.command == "player_queues/play_media" and m.args.media == "library://artist/2"
   and m.args.option == "replace" and m.args.queue_id == "lounge", "touching a tile plays it")
 
-Q.press("PageNext")
-ok(Controls.PageText.String == "2 / 2" and Controls.Tile1Name.String == "Riot" and Controls.Tile2Name.String == "Burn", "next page")
-ok(Controls.Tile3Art.IsInvisible and Controls.Tile3Name.String == "" and Controls.Tile3Art.Legend == "" and not Controls.Tile1Art.IsInvisible,
-  "unused tiles hidden")
-n = #s.sent
-Q.press("Tile3Art")
-ok(#s.sent == n, "an empty tile does nothing")
-Q.press("Tile1Art")
-ok(sent().args.media == "library://track/5", "tiles follow the page")
-Q.press("PageNext")
-ok(Controls.PageText.String == "2 / 2", "no page past the last")
-local late = table.remove(Q.http, 1) -- Riot's picture, still on its way
-Q.press("PagePrevious")
-Q.press("PagePrevious")
-ok(Controls.PageText.String == "1 / 2" and Q.json.decode(Controls.Tile1Art.Legend).IconData == "T05F", "back to page 1, picture from the cache")
-late.EventHandler(late, 200, "LATE", "", {})
-ok(Q.json.decode(Controls.Tile1Art.Legend).IconData == "T05F", "a picture for another page does not land on this one")
+-- The tiles show the start of the list; the rest is in the Items list only.
+ok(#Controls.Items.Choices == 6 and Controls.Tile4Name.String == "Perfect", "four tiles, six items in the list")
+Q.press("Refresh")
+local slow = sent()
+reply(slow, RECENT)
+ok(Q.json.decode(Controls.Tile1Art.Legend).IconData == "T05F" and #Q.http == 2, "a picture already fetched is not fetched again")
 while #Q.http > 0 do Q.httpReply("", 404, "") end
-Q.press("PageNext")
-ok(Q.json.decode(Controls.Tile1Art.Legend).IconData == "TEFURQ==" and #Q.http == 1, "but it is kept for when that page is shown")
+Q.press("Refresh")
+reply(sent(), { RECENT[2] })
+ok(Controls.Tile1Name.String == "Santana" and Controls.Tile2Art.IsInvisible and Controls.Tile2Name.String == "" and Controls.Tile2Art.Legend == ""
+  and not Controls.Tile1Art.IsInvisible, "unused tiles hidden")
+n = #s.sent
+Q.press("Tile2Art")
+ok(#s.sent == n, "an empty tile does nothing")
 while #Q.http > 0 do Q.httpReply("", 404, "") end
 
 -- No more than four downloads at once.
@@ -433,21 +427,14 @@ reply(m, RECENT)
 ok(Controls.Tile1Name.String == "Santana" and Controls.Tile2Art.IsInvisible and #Controls.Items.Choices == 1, "filtered by name")
 while #Q.http > 0 do Q.httpReply("", 404, "") end
 
--- One repeat button, and the split position texts.
+-- The split position texts.
 event("queue_updated", "lounge", queue("lounge", { state = "playing", current_item = TRACK, elapsed_time = 96 }))
 event("player_updated", "lounge", player("lounge", "Lounge", { playback_state = "playing" }))
 ok(Controls.ElapsedText.String == "1:36" and Controls.DurationText.String == "5:20", "elapsed and duration texts")
-ok(Controls.RepeatNext.Legend == "Repeat: Off", "repeat button shows the mode")
-Q.press("RepeatNext")
-ok(sent().command == "player_queues/repeat" and sent().args.repeat_mode == "all" and Controls.RepeatNext.Legend == "Repeat: All", "off to all")
-Q.press("RepeatNext")
-ok(sent().args.repeat_mode == "one" and Controls.Repeat.String == "One", "all to one")
-Q.press("RepeatNext")
-ok(sent().args.repeat_mode == "off", "one to off")
 
 -- Tiles are cleared when the connection goes.
 s.Closed(s)
-ok(Controls.Tile1Art.IsInvisible and Controls.Tile1Name.String == "" and Controls.PageText.String == "1 / 1", "tiles cleared offline")
+ok(Controls.Tile1Art.IsInvisible and Controls.Tile1Name.String == "", "tiles cleared offline")
 start({ ["Tiles"] = 0 })
 ready()
 ok(Controls.Tile1Art == nil and Controls.Items.Choices[1] == "Morning", "no tiles: the list still works")
@@ -461,12 +448,13 @@ ok(touch.Tile9Art and not touch.Tile10Art and touch.AlbumArt and touch.TabRecent
   "touch screen page, nine tiles by default")
 ok(not (touch.Volume or touch.Mute or touch.Search) and Controls.Volume and Controls.Search,
   "no volume or search on the touch screen page; they stay on the control page")
+ok(not touch.Repeat and Controls.Repeat, "repeat is on the control page only")
 ok(touch.TabRadio and not Controls.TabPodcasts and not Controls.TabAudiobooks, "music tabs only")
 ok(touch.Tile4Art.Position[1] == touch.Tile1Art.Position[1] and touch.Tile4Art.Position[2] > touch.Tile1Art.Position[2]
   and touch.Tile3Art.Position[2] == touch.Tile1Art.Position[2], "three tiles to a row")
 ok(touch.Tile1Art.Size[1] == 169 and touch.Tile3Art.Position[1] + 169 <= 556 - 12 and touch.Tile1Art.Position[1] >= 12, "tiles fill the width")
 -- Large, bordered, non-overlapping touch targets.
-local pressable = { "Shuffle", "Previous", "PlayPause", "Next", "RepeatNext", "PagePrevious", "PageNext" }
+local pressable = { "Shuffle", "Previous", "PlayPause", "Next" }
 for _, t in ipairs({ "Recent", "Albums", "Artists", "Playlists", "Tracks", "Radio" }) do pressable[#pressable + 1] = "Tab" .. t end
 for i = 1, 9 do pressable[#pressable + 1] = "Tile" .. i .. "Art" end
 local sound = true

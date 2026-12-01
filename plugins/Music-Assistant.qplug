@@ -3,8 +3,8 @@
 -- playlists, radio stations, albums, artists and tracks from the library or from presets.
 -- The "Touch Screen" page lays the controls out for a portrait touch panel: now playing,
 -- transport, tabs and a grid of cover-art tiles that play when touched. That page is for
--- choosing and controlling background music: it has no volume or search, which stay on the
--- Control page.
+-- choosing and controlling background music: it has no volume, search or repeat, which stay
+-- on the Control page, and the tiles show the first items of a list with no paging.
 --
 -- Transport: a persistent WebSocket to ws://<host>:8095/ws. The server pushes player and
 -- queue changes, so nothing is polled. Servers from 2.7 (API schema 28) need an access
@@ -18,8 +18,8 @@
 
 PluginInfo = {
   Name = "Music Assistant~Player",
-  Version = "0.3.1",
-  BuildVersion = "0.3.1.0",
+  Version = "0.4.0",
+  BuildVersion = "0.4.0.0",
   Id = "7d0b6c1e-5f0a-4c53-9a43-2e8f0c6b91d4",
   Author = "qsys-plugins",
   Description = "Music Assistant player: now playing, album art, transport, volume, and playing playlists, radio and library items",
@@ -115,7 +115,6 @@ function GetControls(props)
   for _, t in ipairs(TRANSPORT) do trigger(t.name, "Input") end
   toggle("Shuffle")
   entry("Repeat", "Both")
-  trigger("RepeatNext", "Input")
   toggle("Power")
   add("Volume", { ControlType = "Knob", ControlUnit = "Integer", Min = 0, Max = 100 }, "Both")
   toggle("Mute")
@@ -133,9 +132,6 @@ function GetControls(props)
   entry("PlayURI", "Input")
 
   for _, t in ipairs(TYPES) do toggle(t.tab) end
-  trigger("PagePrevious", "Input")
-  trigger("PageNext", "Input")
-  text("PageText", "Output")
   for i = 1, props["Tiles"].Value do
     trigger("Tile" .. i .. "Art", "Input")
     text("Tile" .. i .. "Name")
@@ -201,10 +197,9 @@ local function touchLayout(props)
   put("DurationText", "Now Playing~Duration Text", W - M - 50, 50, 20, plain(11, { TextColor = GREY }))
   y = y + 32
 
-  -- Transport: five equal, large buttons across the page.
+  -- Transport: four equal, large buttons across the page.
   local keys = { { "Shuffle", "Transport~Shuffle", "Shuffle" }, { "Previous", "Transport~Previous", "|<  Previous" },
-    { "PlayPause", "Transport~PlayPause", "Play / Pause" }, { "Next", "Transport~Next", "Next  >|" },
-    { "RepeatNext", "Transport~Repeat Next", "Repeat" } }
+    { "PlayPause", "Transport~PlayPause", "Play / Pause" }, { "Next", "Transport~Next", "Next  >|" } }
   local keyW = (inner - GAP * (#keys - 1)) / #keys
   for i, k in ipairs(keys) do
     local more = k[1] == "PlayPause" and { Color = GREEN, OffColor = GREEN, TextColor = WHITE, StrokeColor = { 30, 110, 45 } }
@@ -232,11 +227,7 @@ local function touchLayout(props)
       HTextAlign = "Center", FontSize = nameSize, FontStyle = "Bold", Color = WHITE, StrokeWidth = 0, TextColor = DARK }
     if col == cols - 1 or i == tiles then y = y + ART + 32 end
   end
-  local pageW = (inner - 2 * GAP) * 0.36
-  put("PagePrevious", "Library~Page Previous", M, pageW, 56, flat("<  Back"))
-  put("PageText", "Library~Page", M + pageW + GAP, inner - 2 * (pageW + GAP), 56, plain(14, { HTextAlign = "Center", TextColor = GREY }))
-  put("PageNext", "Library~Page Next", W - M - pageW, pageW, 56, flat("More  >"))
-  graphics[1].Size[2] = y + 56 + M
+  graphics[1].Size[2] = y + M - 6
   return layout, graphics
 end
 
@@ -379,7 +370,7 @@ if Controls then
   local loaded = false            -- the player list has arrived
   local artUrl, artGen = nil, 0
   local uriByLabel, libGen = {}, 0
-  local libItems, page = {}, 1    -- { label, uri, urls } in list order; tile page shown
+  local libItems = {}             -- { label, uri, urls } in list order; the first ones are on the tiles
   local tileGen, tileEpoch, tileJobs, tileActive = 0, 0, {}, 0
   local tileCache, tileCached = {}, 0
   local reconnectTimer, pingTimer, tickTimer = Timer.New(), Timer.New(), Timer.New()
@@ -551,17 +542,14 @@ if Controls then
     end
   end
 
-  -- Shows one page of the library list on the tiles. A tile shows its name until its
+  -- Shows the start of the library list on the tiles. A tile shows its name until its
   -- picture has arrived, and keeps showing it if there is none.
   local function showTiles()
     if TILES == 0 then return end
     tileGen = tileGen + 1
     tileJobs = {}
-    local pages = math.max(1, math.ceil(#libItems / TILES))
-    page = math.max(1, math.min(page, pages))
-    Controls.PageText.String = page .. " / " .. pages
     for i = 1, TILES do
-      local item = libItems[(page - 1) * TILES + i]
+      local item = libItems[i]
       local art, name = Controls["Tile" .. i .. "Art"], Controls["Tile" .. i .. "Name"]
       name.String = item and item.label or ""
       art.IsInvisible, name.IsInvisible = item == nil, item == nil
@@ -596,7 +584,6 @@ if Controls then
 
   local function showRepeat(name)
     Controls.Repeat.String = name
-    Controls.RepeatNext.Legend = "Repeat: " .. name
   end
 
   local function showNothing()
@@ -733,7 +720,6 @@ if Controls then
     Controls.Items.Choices = labels
     if not uriByLabel[Controls.Items.String] then Controls.Items.String = "" end
     showSelected()
-    page = 1
     showTiles()
   end
 
@@ -860,15 +846,6 @@ if Controls then
     end
     show()
   end
-  -- One button for touch screens: Off, All, One, and round again.
-  Controls.RepeatNext.EventHandler = function()
-    local nextOne = REPEATS[1]
-    for i, r in ipairs(REPEATS) do
-      if r.name == Controls.Repeat.String then nextOne = REPEATS[i % #REPEATS + 1] end
-    end
-    Controls.Repeat.String = nextOne.name
-    Controls.Repeat.EventHandler(Controls.Repeat)
-  end
 
   Controls.Progress.EventHandler = function(c)
     if posDuration <= 0 then setError("Seek", "nothing to seek in"); showPosition(); return end
@@ -900,11 +877,9 @@ if Controls then
       loadLibrary()
     end
   end
-  Controls.PagePrevious.EventHandler = function() page = page - 1; showTiles() end
-  Controls.PageNext.EventHandler = function() page = page + 1; showTiles() end
   for i = 1, TILES do
     Controls["Tile" .. i .. "Art"].EventHandler = function()
-      local item = libItems[(page - 1) * TILES + i]
+      local item = libItems[i]
       if not item then return end
       playMedia(item.label, item.uri, choice(Controls.PlayMode, PLAY_MODES, PLAY_MODES[1]).option)
     end
