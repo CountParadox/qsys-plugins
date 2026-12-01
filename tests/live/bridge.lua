@@ -35,8 +35,15 @@ function Ssh.New()
   socks[s.id] = s
   return s
 end
+-- GETs are only relayed with --http: some plugins send them as commands or heartbeats.
+local gets = {}
 HttpClient = {
-  Download = function(t) out("LOG", "HTTP GET (not bridged)", t.Url) end,
+  Download = function(t)
+    if not os.getenv("BRIDGE_HTTP") then out("LOG", "HTTP GET (not bridged)", t.Url); return end
+    nextId = nextId + 1
+    gets[nextId] = t
+    out("HTTPGET", nextId, tostring(t.Timeout or 10), t.Url)
+  end,
   Upload = function(t) out("LOG", "HTTP " .. (t.Method or "POST") .. " (not bridged)", t.Url) end,
 }
 
@@ -74,6 +81,11 @@ for line in io.lines() do
     s.buffer = s.buffer .. rest:gsub("%x%x", function(h) return string.char(tonumber(h, 16)) end)
     s.BufferLength = #s.buffer
     s.Data(s)
+  elseif cmd == "HTTP" and gets[tonumber(id)] then
+    local t, code, body = gets[tonumber(id)], rest:match("^(%d+) (.*)$")
+    gets[tonumber(id)] = nil
+    code = tonumber(code)
+    t.EventHandler(t, code, body, code == 0 and "request failed" or "", {})
   elseif cmd == "CLOSED" and s and s.Closed then s.Closed(s)
   elseif cmd == "SET" then
     local name, field, value = rest:match("^(%S+) (%S+) (.*)$")

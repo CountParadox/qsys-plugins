@@ -8,6 +8,7 @@ Q-SYS plugins and scripts that move building control (Shelly relays and switches
 | `plugins/Lunatone-DALI2-IoT.qplug` | Lunatone DALI-2 IoT gateway, or anything speaking its WebSocket protocol (e.g. the Atios SmartCore): DT6 LED, DT7 relays and DT8 colour (Tc, RGBW) by group, single fitting or broadcast; scenes; fault reporting |
 | `plugins/APC-Rack-PDU.qplug` | APC switched Rack PDU (`rpdu2g` firmware, written for the AP7920B): outlet on/off and reboot, outlet names, load in amps |
 | `plugins/Atios-SmartCore-DALI.qplug` | Atios SmartCore: DALI group on/off, level, raise/lower, scenes, colour temperature (DT8), broadcast, built-in inputs 1-12, bus-scan detection |
+| `plugins/Daikin-AirBase.qplug` | Daikin ducted AC through the AirBase / SkyFi Wi-Fi adapter (BRP15B61): power, mode, set temperature, fan, zones, room temperature, faults |
 | `plugins/Zigbee2MQTT-Blinds.qplug` | Zigbee2MQTT blinds, directly over MQTT: open/stop/close, position, feedback, discovery, all-blinds control |
 | `examples/meeting-room.lua` | Room logic linking a Shelly wall switch to a DALI group (press = toggle, hold = dim, double = scene) |
 | `shelly-scripts/qsys-dali-fallback.js` | Runs on the Shelly: if Q-SYS stops sending heartbeats, the switch controls DALI on the SmartCore directly |
@@ -96,6 +97,21 @@ Status colours: green means live; amber means it's working but something is degr
 - **Reboot** uses the PDU's own reboot duration for that outlet. **Online** stays lit if the PDU answers with an error or too few outlets; **Status** then shows why.
 - Power (kW) is not shown: the AP7920B on site reports 0.00 kW at 2.6 A.
 
+### Daikin Ducted AC (AirBase) properties
+| Property | Use |
+|---|---|
+| Zones | Zone rows to show (0-8). Names come from the adapter; zones past the unit's zone count, or named `-` (unconfigured), are disabled |
+| Keep One Zone Open | On by default: the plugin refuses to close the last open zone. Turn it off only if the ductwork allows for that |
+| Poll Interval | Seconds between status reads. The adapter doesn't push updates, so changes at the wall controller appear at the next read |
+
+Enter the adapter's IP address on the plugin. There is no login, so keep the adapter on a controlled VLAN. To check that an adapter is this type, open `http://192.168.1.70/skyfi/common/basic_info` (with your adapter's address): it should answer `ret=OK`. Other Daikin adapters, without `/skyfi/` in the address, use different mode numbers and won't work.
+
+- Every write carries the unit's whole state, or every zone. The plugin reads the current state just before each write and changes only what was asked for. A change made at the wall controller in the moment between that read and the write can still be overwritten.
+- Choosing a mode doesn't turn the unit on (in Home Assistant it does). It brings back the temperature and fan speed saved for that mode, if the adapter reports them. The set temperature is limited to the unit's range and isn't used in Dry or Fan mode.
+- **Emulate mode controls the real AC.** Nothing is sent at startup or on reconnect. Commands are never retried or held while offline, and the state is read back after each one. If a write gets no reply, it may still have been applied; the read-back shows the result.
+- Only use a temperature while its **Valid** LED is on: without a reading, the value keeps its last number (or 0).
+- **Fault** lights for any non-zero error value from the adapter, and **Fault Detail** shows that value. Individual zone temperatures aren't supported, but are left unchanged when zones are switched.
+
 ### Device types
 | DALI device type | Support |
 |---|---|
@@ -124,6 +140,7 @@ Enter the broker details on the plugin's Setup page, turn on **Enable**, then pi
 ## Status and limits
 - Shelly plugin 0.2.0 and DALI plugin 0.3.0 have been run against the real devices from a PC (`tests/live/bridge.py`, below): SmartCore scan (23 fittings, groups 2-5), group 4 level and readback, Presence Gen4 zone and illuminance, Shelly 1 Gen3 status. Not yet run on the Core.
 - APC plugin 0.1.0 has only been tested offline against simulated replies based on the AP89xx manual. It has **not** logged in to the real AP7920B (AOS 7.1.2, rpdu2g 7.1.3) or run on a Core. The PDU offers only an `ssh-rsa` host key, with `aes-ctr` and `hmac-sha2-256`; check that the Core's SSH client accepts that.
+- Daikin plugin 0.1.2: tested from a PC against a real BRP15B61 (firmware 1.3.0, 8 zones) with the live bridge. Reading, changing the set temperature, and opening and closing a zone all work, and the unit's other settings and zone names were unchanged. One of the five writes got no reply and wasn't applied; the cause is unknown, and the same command worked when sent again. The plugin shows this in **Last Error** and doesn't retry, so check the read-back state after a command that matters. These tests used 0.1.1; 0.1.2 only raises the request timeout from 5 s to 10 s, after one reply took 3.2 s. Power, mode and fan commands have only been tested offline (they use the same request as the set temperature), and the fault display has not seen a real fault. The format follows [pydaikin](https://github.com/fredrike/pydaikin), the library Home Assistant's Daikin integration uses. Not yet run in Designer or on a Core. **On the first Core run, check that switching a zone leaves the zone names unchanged:** they must be sent exactly as received, and pydaikin's developers found that re-encoding them can rename every zone.
 - DT7 relays and DT8 colour are implemented to IEC 62386-208/-209 and tested against a simulated bus only: every fitting on site is DT6. Test them on real gear before relying on them.
 - Atios SmartCore plugin 0.2.0 has been tested offline only, against a mock Q-SYS runtime and a fake SmartCore. The first run on the Core is the meeting-room pilot.
 - **Not yet supported:** Shelly authentication, RGBW colour mode on Shelly devices, Pro 3EM / Pro EM-50 meters, DALI zones, and (Atios plugin only) single-address rows and named DALI-2 push-button events
@@ -141,6 +158,11 @@ python tests/live/bridge.py 40 plugins/Lunatone-DALI2-IoT.qplug 192.168.1.60 Row
 python tests/live/bridge.py 15 plugins/Shelly-Gen2.qplug 192.168.1.20 Switches=0 Inputs=0 "Presence Zones=1" Illuminance=true
 ```
 `Prop=value` sets a property, `@Control=value` sets a control before start, `--at SECONDS "SET Control Field Value"` / `--at SECONDS "PRESS Control"` acts while running, and `--log` prints every frame. The controls are printed at the end. Only add `--at` actions you mean to send to the real device.
+
+`--http` also relays the plugin's HTTP GETs, which the Daikin plugin needs. It is off by default because some plugins use GETs for commands. Without `--at`, this only reads from the AC:
+```
+python tests/live/bridge.py 15 plugins/Daikin-AirBase.qplug 192.168.1.70 --http
+```
 
 The IP addresses in these examples are placeholders: use your own device's address.
 
