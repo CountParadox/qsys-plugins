@@ -18,8 +18,8 @@
 
 PluginInfo = {
   Name = "Music Assistant~Player",
-  Version = "0.3.0",
-  BuildVersion = "0.3.0.0",
+  Version = "0.3.1",
+  BuildVersion = "0.3.1.0",
   Id = "7d0b6c1e-5f0a-4c53-9a43-2e8f0c6b91d4",
   Author = "qsys-plugins",
   Description = "Music Assistant player: now playing, album art, transport, volume, and playing playlists, radio and library items",
@@ -150,7 +150,7 @@ function GetControls(props)
   return c
 end
 
-local TOUCH_W, TOUCH_M, TILE_GAP = 556, 12, 8
+local TOUCH_W, TOUCH_M, TILE_GAP = 556, 12, 12
 -- Width and height of a tile on the touch screen page: the tiles share the page's width.
 local function tileSize(cols)
   return math.floor((TOUCH_W - 2 * TOUCH_M - (cols - 1) * TILE_GAP) / cols)
@@ -165,6 +165,7 @@ local function touchLayout(props)
   local inner = W - 2 * M
   local nameSize = ART >= 140 and 12 or 10
   local GREEN, WHITE, DARK, GREY = { 46, 160, 67 }, { 255, 255, 255 }, { 40, 40, 40 }, { 120, 120, 120 }
+  local FACE, BORDER, STROKE, GAP = { 244, 244, 244 }, { 140, 140, 140 }, 2, 8
   local y = M
 
   local function put(name, pretty, x, w, h, more)
@@ -173,8 +174,9 @@ local function touchLayout(props)
     layout[name] = l
   end
   local function flat(legend, more)
-    local l = { Style = "Button", Legend = legend, Color = WHITE, UnlinkOffColor = true, OffColor = WHITE,
-      TextColor = DARK, StrokeWidth = 0, CornerRadius = 8, FontSize = 12 }
+    -- Every button has a face and a border, so it is plain what can be touched and where.
+    local l = { Style = "Button", Legend = legend, Color = FACE, UnlinkOffColor = true, OffColor = FACE,
+      TextColor = DARK, StrokeWidth = STROKE, StrokeColor = BORDER, CornerRadius = 10, FontSize = 14, FontStyle = "Bold" }
     for k, v in pairs(more or {}) do l[k] = v end
     return l
   end
@@ -184,12 +186,12 @@ local function touchLayout(props)
     return l
   end
 
-  local height = M + 130 + 28 + 56 + 40 + math.ceil(tiles / cols) * (ART + 26) + (tiles > 0 and 40 or 0) + M
-  graphics[1] = { Type = "GroupBox", Fill = WHITE, StrokeWidth = 0, CornerRadius = 0, Position = { 0, 0 }, Size = { W, height } }
+  graphics[1] = { Type = "GroupBox", Fill = WHITE, StrokeWidth = 0, CornerRadius = 0, Position = { 0, 0 }, Size = { W, 0 } }
 
   -- Now playing
   local x = M + 130
   put("AlbumArt", "Now Playing~Album Art", M, 120, 120, { Style = "Button", Legend = "", StrokeWidth = 0, CornerRadius = 8 })
+  layout.AlbumArt.IsReadOnly = true -- a picture, not something to press
   y = y + 10; put("Title", "Now Playing~Title", x, W - x - M, 34, plain(20, { FontStyle = "Bold" }))
   y = y + 38; put("Artist", "Now Playing~Artist", x, W - x - M, 24, plain(13, { TextColor = GREY }))
   y = y + 26; put("Album", "Now Playing~Album", x, W - x - M, 24, plain(13, { TextColor = GREY }))
@@ -197,31 +199,26 @@ local function touchLayout(props)
   put("ElapsedText", "Now Playing~Elapsed", M, 50, 20, plain(11, { HTextAlign = "Right", TextColor = GREY }))
   put("Progress", "Now Playing~Progress", M + 56, inner - 112, 20, { Style = "Fader", Color = GREEN })
   put("DurationText", "Now Playing~Duration Text", W - M - 50, 50, 20, plain(11, { TextColor = GREY }))
-  y = y + 28
+  y = y + 32
 
-  -- Transport
-  local keys = { { "Shuffle", "Transport~Shuffle", "Shuffle", 70 }, { "Previous", "Transport~Previous", "|<", 60 },
-    { "PlayPause", "Transport~PlayPause", "Play / Pause", 110 }, { "Next", "Transport~Next", ">|", 60 },
-    { "RepeatNext", "Transport~Repeat Next", "Repeat", 90 } }
-  local total = 0
-  for _, k in ipairs(keys) do total = total + k[4] end
-  local gap = math.min(24, (inner - total) / (#keys - 1))
-  x = M + (inner - total - gap * (#keys - 1)) / 2
-  for _, k in ipairs(keys) do
-    local more = k[1] == "PlayPause" and { Color = GREEN, OffColor = GREEN, TextColor = WHITE, CornerRadius = 20, FontStyle = "Bold" }
-      or (k[1] == "Shuffle" and { UnlinkOffColor = true, Color = GREEN } or nil)
-    put(k[1], k[2], x, k[4], 40, flat(k[3], more))
-    x = x + k[4] + gap
+  -- Transport: five equal, large buttons across the page.
+  local keys = { { "Shuffle", "Transport~Shuffle", "Shuffle" }, { "Previous", "Transport~Previous", "|<  Previous" },
+    { "PlayPause", "Transport~PlayPause", "Play / Pause" }, { "Next", "Transport~Next", "Next  >|" },
+    { "RepeatNext", "Transport~Repeat Next", "Repeat" } }
+  local keyW = (inner - GAP * (#keys - 1)) / #keys
+  for i, k in ipairs(keys) do
+    local more = k[1] == "PlayPause" and { Color = GREEN, OffColor = GREEN, TextColor = WHITE, StrokeColor = { 30, 110, 45 } }
+      or (k[1] == "Shuffle" and { Color = GREEN } or nil)
+    put(k[1], k[2], M + (i - 1) * (keyW + GAP), keyW, 64, flat(k[3], more))
   end
-  y = y + 56
+  y = y + 64 + 16
 
   -- Tabs
-  local tabW = inner / #TYPES
+  local tabW = (inner - GAP * (#TYPES - 1)) / #TYPES
   for i, t in ipairs(TYPES) do
-    put(t.tab, "Library~Tab " .. t.name, M + (i - 1) * tabW + 2, tabW - 4, 28,
-      flat(t.legend, { Color = GREEN, CornerRadius = 14, FontSize = 12 }))
+    put(t.tab, "Library~Tab " .. t.name, M + (i - 1) * (tabW + GAP), tabW, 52, flat(t.legend, { Color = GREEN }))
   end
-  y = y + 40
+  y = y + 52 + 14
 
   -- Tiles
   local left = M + (inner - (cols * CELL - TILE_GAP)) / 2
@@ -229,15 +226,17 @@ local function touchLayout(props)
     local col = (i - 1) % cols
     local tx = left + col * CELL
     layout["Tile" .. i .. "Art"] = { PrettyName = "Tile " .. i .. "~Play", Position = { tx, y }, Size = { ART, ART },
-      Style = "Button", Legend = "", Color = { 235, 235, 235 }, TextColor = DARK, StrokeWidth = 0, CornerRadius = 8,
-      FontSize = nameSize, WordWrap = true }
+      Style = "Button", Legend = "", Color = FACE, TextColor = DARK, StrokeWidth = STROKE, StrokeColor = BORDER,
+      CornerRadius = 10, FontSize = nameSize, WordWrap = true }
     layout["Tile" .. i .. "Name"] = { PrettyName = "Tile " .. i .. "~Name", Position = { tx - 3, y + ART + 2 }, Size = { ART + 6, 18 },
       HTextAlign = "Center", FontSize = nameSize, FontStyle = "Bold", Color = WHITE, StrokeWidth = 0, TextColor = DARK }
-    if col == cols - 1 or i == tiles then y = y + ART + 26 end
+    if col == cols - 1 or i == tiles then y = y + ART + 32 end
   end
-  put("PagePrevious", "Library~Page Previous", W / 2 - 110, 60, 28, flat("<"))
-  put("PageText", "Library~Page", W / 2 - 40, 80, 28, plain(12, { HTextAlign = "Center", TextColor = GREY }))
-  put("PageNext", "Library~Page Next", W / 2 + 50, 60, 28, flat(">"))
+  local pageW = (inner - 2 * GAP) * 0.36
+  put("PagePrevious", "Library~Page Previous", M, pageW, 56, flat("<  Back"))
+  put("PageText", "Library~Page", M + pageW + GAP, inner - 2 * (pageW + GAP), 56, plain(14, { HTextAlign = "Center", TextColor = GREY }))
+  put("PageNext", "Library~Page Next", W - M - pageW, pageW, 56, flat("More  >"))
+  graphics[1].Size[2] = y + 56 + M
   return layout, graphics
 end
 

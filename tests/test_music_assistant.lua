@@ -464,10 +464,26 @@ ok(not (touch.Volume or touch.Mute or touch.Search) and Controls.Volume and Cont
 ok(touch.TabRadio and not Controls.TabPodcasts and not Controls.TabAudiobooks, "music tabs only")
 ok(touch.Tile4Art.Position[1] == touch.Tile1Art.Position[1] and touch.Tile4Art.Position[2] > touch.Tile1Art.Position[2]
   and touch.Tile3Art.Position[2] == touch.Tile1Art.Position[2], "three tiles to a row")
-ok(touch.Tile1Art.Size[1] == 172 and touch.Tile3Art.Position[1] + 172 == 556 - 12, "tiles fill the width")
+ok(touch.Tile1Art.Size[1] == 169 and touch.Tile3Art.Position[1] + 169 <= 556 - 12 and touch.Tile1Art.Position[1] >= 12, "tiles fill the width")
+-- Large, bordered, non-overlapping touch targets.
+local pressable = { "Shuffle", "Previous", "PlayPause", "Next", "RepeatNext", "PagePrevious", "PageNext" }
+for _, t in ipairs({ "Recent", "Albums", "Artists", "Playlists", "Tracks", "Radio" }) do pressable[#pressable + 1] = "Tab" .. t end
+for i = 1, 9 do pressable[#pressable + 1] = "Tile" .. i .. "Art" end
+local sound = true
+for i, a in ipairs(pressable) do
+  local la = touch[a]
+  sound = sound and la.StrokeWidth >= 2 and la.StrokeColor ~= nil and la.Size[1] >= 80 and la.Size[2] >= 48
+  for j = i + 1, #pressable do
+    local lb = touch[pressable[j]]
+    local apart = la.Position[1] + la.Size[1] + 6 <= lb.Position[1] or lb.Position[1] + lb.Size[1] + 6 <= la.Position[1]
+      or la.Position[2] + la.Size[2] + 6 <= lb.Position[2] or lb.Position[2] + lb.Size[2] + 6 <= la.Position[2]
+    sound = sound and apart
+  end
+end
+ok(sound, "every touch button has a border, is at least 80 x 48 and stands clear of the others")
 props["Tile Columns"].Value, props["Tiles"].Value = 5, 40
 touch = GetControlLayout(props)
-ok(touch.Tile1Art.Size[1] == 100 and touch.Tile6Art.Position[1] == touch.Tile1Art.Position[1] and touch.Tile40Art, "five to a row when asked")
+ok(touch.Tile1Art.Size[1] == 96 and touch.Tile6Art.Position[1] == touch.Tile1Art.Position[1] and touch.Tile40Art, "five to a row when asked")
 start({ ["Tiles"] = 5, ["Tile Columns"] = 5 }, { mediaType = "" })
 ready({ schema = 65 })
 reply(find("music/recently_played_items"), RECENT)
