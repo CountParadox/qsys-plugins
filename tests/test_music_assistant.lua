@@ -368,7 +368,7 @@ reply(m, RECENT)
 ok(Controls.Tile1Name.String == "Roar" and Controls.Tile3Name.String == "Home" and Controls.Tile4Name.String == "Perfect", "tile names")
 ok(Controls.PageText.String == "1 / 2", "page count")
 ok(Controls.Tile1Art.Legend == "Roar", "a tile shows its name until the picture arrives")
-ok(#Q.http == 3 and Q.http[1].Url == "http://192.0.2.20:8095/imageproxy/p1?size=160", "tile art at tile size, none for an item without a picture")
+ok(#Q.http == 3 and Q.http[1].Url == "http://192.0.2.20:8095/imageproxy/p1?size=256", "tile art at a size that covers a tile, none for an item without a picture")
 Q.httpReply("imageproxy/p1", 200, "ONE")
 ok(Q.json.decode(Controls.Tile1Art.Legend).IconData == "T05F", "tile picture shown")
 Q.httpReply("imageproxy/p2", 404, "")
@@ -457,10 +457,17 @@ Q.load(PLUGIN)
 local props = { page_index = { Value = 2 } }
 for _, p in ipairs(GetProperties()) do props[p.Name] = { Value = p.Value } end
 local touch = GetControlLayout(props)
-ok(touch.Tile40Art and touch.AlbumArt and touch.TabRecent and touch.PlayPause and not touch.Token, "touch screen page")
-local right = 0
-for i = 1, 5 do right = math.max(right, touch["Tile" .. i .. "Art"].Position[1]) end
-ok(touch.Tile6Art.Position[1] == touch.Tile1Art.Position[1] and touch.Tile6Art.Position[2] > touch.Tile1Art.Position[2]
-  and touch.Tile5Art.Position[1] == right, "five tiles to a row")
+ok(touch.Tile9Art and not touch.Tile10Art and touch.AlbumArt and touch.TabRecent and touch.PlayPause and not touch.Token,
+  "touch screen page, nine tiles by default")
+ok(touch.Tile4Art.Position[1] == touch.Tile1Art.Position[1] and touch.Tile4Art.Position[2] > touch.Tile1Art.Position[2]
+  and touch.Tile3Art.Position[2] == touch.Tile1Art.Position[2], "three tiles to a row")
+ok(touch.Tile1Art.Size[1] == 172 and touch.Tile3Art.Position[1] + 172 == 556 - 12, "tiles fill the width")
+props["Tile Columns"].Value, props["Tiles"].Value = 5, 40
+touch = GetControlLayout(props)
+ok(touch.Tile1Art.Size[1] == 100 and touch.Tile6Art.Position[1] == touch.Tile1Art.Position[1] and touch.Tile40Art, "five to a row when asked")
+start({ ["Tiles"] = 5, ["Tile Columns"] = 5 }, { mediaType = "" })
+ready({ schema = 65 })
+reply(find("music/recently_played_items"), RECENT)
+ok(Q.http[1].Url == "http://192.0.2.20:8095/imageproxy/p1?size=160", "smaller tiles ask for smaller pictures")
 
 print(pass .. " checks passed")

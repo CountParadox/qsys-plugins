@@ -16,8 +16,8 @@
 
 PluginInfo = {
   Name = "Music Assistant~Player",
-  Version = "0.2.0",
-  BuildVersion = "0.2.0.0",
+  Version = "0.2.1",
+  BuildVersion = "0.2.1.0",
   Id = "7d0b6c1e-5f0a-4c53-9a43-2e8f0c6b91d4",
   Author = "qsys-plugins",
   Description = "Music Assistant player: now playing, album art, transport, volume, and playing playlists, radio and library items",
@@ -63,8 +63,8 @@ end
 function GetProperties()
   return {
     -- Cover-art tiles on the touch screen page, and how many sit side by side there.
-    { Name = "Tiles", Type = "integer", Min = 0, Max = 100, Value = 40 },
-    { Name = "Tile Columns", Type = "integer", Min = 1, Max = 10, Value = 5 },
+    { Name = "Tiles", Type = "integer", Min = 0, Max = 100, Value = 9 },
+    { Name = "Tile Columns", Type = "integer", Min = 1, Max = 10, Value = 3 },
     { Name = "Presets", Type = "integer", Min = 0, Max = 16, Value = 8 },
     -- Most library items listed at once. Narrow the list with Search.
     { Name = "Library Items", Type = "integer", Min = 10, Max = 500, Value = 100 },
@@ -150,13 +150,20 @@ function GetControls(props)
   return c
 end
 
+local TOUCH_W, TOUCH_M, TILE_GAP = 556, 12, 8
+-- Width and height of a tile on the touch screen page: the tiles share the page's width.
+local function tileSize(cols)
+  return math.floor((TOUCH_W - 2 * TOUCH_M - (cols - 1) * TILE_GAP) / cols)
+end
+
 -- The touch screen page: portrait, to be copied to a UCI as it is or rearranged.
 local function touchLayout(props)
   local layout, graphics = {}, {}
   local tiles, cols = props["Tiles"].Value, props["Tile Columns"].Value
-  local CELL, ART, M = 108, 100, 12
-  local W = math.max(cols * CELL + 2 * M - (CELL - ART), 520)
+  local W, M, ART = TOUCH_W, TOUCH_M, tileSize(cols)
+  local CELL = ART + TILE_GAP
   local inner = W - 2 * M
+  local nameSize = ART >= 140 and 12 or 10
   local GREEN, WHITE, DARK, GREY = { 46, 160, 67 }, { 255, 255, 255 }, { 40, 40, 40 }, { 120, 120, 120 }
   local y = M
 
@@ -223,15 +230,15 @@ local function touchLayout(props)
   y = y + 40
 
   -- Tiles
-  local left = M + (inner - (cols * CELL - (CELL - ART))) / 2
+  local left = M + (inner - (cols * CELL - TILE_GAP)) / 2
   for i = 1, tiles do
     local col = (i - 1) % cols
     local tx = left + col * CELL
     layout["Tile" .. i .. "Art"] = { PrettyName = "Tile " .. i .. "~Play", Position = { tx, y }, Size = { ART, ART },
       Style = "Button", Legend = "", Color = { 235, 235, 235 }, TextColor = DARK, StrokeWidth = 0, CornerRadius = 8,
-      FontSize = 10, WordWrap = true }
-    layout["Tile" .. i .. "Name"] = { PrettyName = "Tile " .. i .. "~Name", Position = { tx - 3, y + ART + 2 }, Size = { ART + 6, 16 },
-      HTextAlign = "Center", FontSize = 10, FontStyle = "Bold", Color = WHITE, StrokeWidth = 0, TextColor = DARK }
+      FontSize = nameSize, WordWrap = true }
+    layout["Tile" .. i .. "Name"] = { PrettyName = "Tile " .. i .. "~Name", Position = { tx - 3, y + ART + 2 }, Size = { ART + 6, 18 },
+      HTextAlign = "Center", FontSize = nameSize, FontStyle = "Bold", Color = WHITE, StrokeWidth = 0, TextColor = DARK }
     if col == cols - 1 or i == tiles then y = y + ART + 26 end
   end
   put("PagePrevious", "Library~Page Previous", W / 2 - 110, 60, 28, flat("<"))
@@ -340,7 +347,12 @@ if Controls then
   local DEBUG = Properties["Debug"].Value
   local RECONNECT_S, PING_S, HOLD_S, VOLUME_S, ART_TIMEOUT_S = 5, 30, 2, 0.2, 10
   local AUTH_SCHEMA, PROXY_ID_SCHEMA = 28, 31
-  local TILE_ART, TILE_LOADS, TILE_CACHE = 160, 4, 300 -- tile art size, downloads at once, pictures kept
+  local TILE_LOADS, TILE_CACHE = 4, 300 -- tile downloads at once, pictures kept
+  -- Tile pictures: the smallest size the server offers that covers a tile.
+  local TILE_ART = 512
+  for _, size in ipairs({ 256, 160 }) do
+    if size >= tileSize(Properties["Tile Columns"].Value) then TILE_ART = size end
+  end
 
   local function dbg(...) if DEBUG then print("[MusicAssistant]", ...) end end
   local function trim(s) return tostring(s or ""):match("^%s*(.-)%s*$") end
