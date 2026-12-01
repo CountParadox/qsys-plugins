@@ -44,6 +44,7 @@ local function start(props, opts)
   Controls.Host.String = "192.0.2.20"
   Controls.Token.String = opts.token or "secret-token"
   Controls.Player.String = opts.player or "Lounge"
+  Controls.MediaType.String = opts.mediaType or "Playlists"
   Controls.Volume.Value = 80 -- saved states from the design
   Controls.Power.Boolean = true
   Q.run(PLUGIN)
@@ -60,7 +61,7 @@ local function ready(opts)
   reply(find("auth"), { authenticated = true })
   reply(find("player_queues/all"), opts.queues or { queue("lounge"), queue("bar") })
   reply(find("players/all"), opts.players or { player("lounge", "Lounge"), player("bar", "Bar") })
-  reply(find("library"), PLAYLISTS)
+  if find("library") then reply(find("library"), PLAYLISTS) end
 end
 
 -- Connecting and signing in -------------------------------------------------
@@ -344,5 +345,122 @@ start()
 Controls.Host.String = ""
 Q.press("Host")
 ok(Controls.Status.Value == 3 and #Q.sockets == 1, "no address, no connection")
+
+-- Touch screen: tabs, tiles and paging --------------------------------------
+local function pic(id) return { type = "thumb", path = "https://cdn.example/" .. id, provider = "deezer", remotely_accessible = true, proxy_id = id } end
+local RECENT = {
+  { name = "Roar", uri = "library://track/1", media_type = "track", image = pic("p1") },
+  { name = "Santana", uri = "library://artist/2", media_type = "artist", image = pic("p2") },
+  { name = "Home", uri = "library://album/3", media_type = "album", image = null },
+  { name = "Perfect", uri = "library://track/4", media_type = "track", image = pic("p4") },
+  { name = "Riot", uri = "library://track/5", media_type = "track", image = pic("p5") },
+  { name = "Burn", uri = "library://track/6", media_type = "track", image = pic("p6") },
+}
+start({ ["Tiles"] = 4 }, { mediaType = "" })
+ok(Controls.Tile4Art and not Controls.Tile5Art, "tile count from the property")
+ok(Controls.MediaType.String == "Recently Played" and Controls.TabRecent.Boolean and not Controls.TabAlbums.Boolean,
+  "recently played by default, its tab lit")
+ready({ schema = 65 })
+m = find("music/recently_played_items")
+ok(m and m.args.limit == 100 and m.args.search == nil and m.args.media_types[1] == "track" and #m.args.media_types == 6,
+  "asks for the recently played items, artists left out")
+reply(m, RECENT)
+ok(Controls.Tile1Name.String == "Roar" and Controls.Tile3Name.String == "Home" and Controls.Tile4Name.String == "Perfect", "tile names")
+ok(Controls.PageText.String == "1 / 2", "page count")
+ok(Controls.Tile1Art.Legend == "Roar", "a tile shows its name until the picture arrives")
+ok(#Q.http == 3 and Q.http[1].Url == "http://192.0.2.20:8095/imageproxy/p1?size=160", "tile art at tile size, none for an item without a picture")
+Q.httpReply("imageproxy/p1", 200, "ONE")
+ok(Q.json.decode(Controls.Tile1Art.Legend).IconData == "T05F", "tile picture shown")
+Q.httpReply("imageproxy/p2", 404, "")
+ok(Q.http[#Q.http].Url:find("imageproxy?path=", 1, true), "falls back like the main art")
+while #Q.http > 0 do Q.httpReply("", 404, "") end
+ok(Controls.Tile2Art.Legend == "Santana" and Controls.Tile3Art.Legend == "Home", "tiles without a picture keep their name")
+
+n = #s.sent
+Q.press("Tile2Art")
+m = sent()
+ok(#s.sent == n + 1 and m.command == "player_queues/play_media" and m.args.media == "library://artist/2"
+  and m.args.option == "replace" and m.args.queue_id == "lounge", "touching a tile plays it")
+
+Q.press("PageNext")
+ok(Controls.PageText.String == "2 / 2" and Controls.Tile1Name.String == "Riot" and Controls.Tile2Name.String == "Burn", "next page")
+ok(Controls.Tile3Art.IsInvisible and Controls.Tile3Name.String == "" and Controls.Tile3Art.Legend == "" and not Controls.Tile1Art.IsInvisible,
+  "unused tiles hidden")
+n = #s.sent
+Q.press("Tile3Art")
+ok(#s.sent == n, "an empty tile does nothing")
+Q.press("Tile1Art")
+ok(sent().args.media == "library://track/5", "tiles follow the page")
+Q.press("PageNext")
+ok(Controls.PageText.String == "2 / 2", "no page past the last")
+local late = table.remove(Q.http, 1) -- Riot's picture, still on its way
+Q.press("PagePrevious")
+Q.press("PagePrevious")
+ok(Controls.PageText.String == "1 / 2" and Q.json.decode(Controls.Tile1Art.Legend).IconData == "T05F", "back to page 1, picture from the cache")
+late.EventHandler(late, 200, "LATE", "", {})
+ok(Q.json.decode(Controls.Tile1Art.Legend).IconData == "T05F", "a picture for another page does not land on this one")
+while #Q.http > 0 do Q.httpReply("", 404, "") end
+Q.press("PageNext")
+ok(Q.json.decode(Controls.Tile1Art.Legend).IconData == "TEFURQ==" and #Q.http == 1, "but it is kept for when that page is shown")
+while #Q.http > 0 do Q.httpReply("", 404, "") end
+
+-- No more than four downloads at once.
+local many = {}
+for i = 1, 12 do many[i] = { name = "Album " .. i, uri = "library://album/" .. i, image = pic("a" .. i) } end
+start({ ["Tiles"] = 12 })
+ready({ schema = 65 })
+Q.set("TabAlbums", "Boolean", true)
+m = sent()
+ok(m.command == "music/albums/library_items" and Controls.MediaType.String == "Albums" and Controls.TabAlbums.Boolean
+  and not Controls.TabPlaylists.Boolean, "a tab chooses the media type")
+reply(m, many)
+ok(#Q.http == 4, "four downloads at a time")
+Q.httpReply("imageproxy/a1", 200, "X")
+ok(#Q.http == 4 and Q.http[4].Url:find("/a5?", 1, true), "the next starts as one ends")
+Q.set("MediaType", "String", "Tracks")
+ok(Controls.TabTracks.Boolean and not Controls.TabAlbums.Boolean, "tabs follow the media type list")
+reply(sent(), { { name = "Song", uri = "library://track/9", artists = { { name = "Band" } }, album = { name = "LP", image = pic("lp") } } })
+ok(Controls.Tile1Name.String == "Song" and Controls.Items.Choices[1] == "Song - Band", "tile shows the title, the list adds the artist")
+while #Q.http > 0 do Q.httpReply("", 200, "X") end
+ok(Controls.Tile1Art.Legend:find("IconData") and Controls.Tile2Art.IsInvisible, "a track takes its album's picture; old downloads do not land")
+
+-- Searching the recently played list is done here, not by the server.
+Controls.Search.String = "an"
+Q.set("TabRecent", "Boolean", true)
+m = sent()
+ok(m.command == "music/recently_played_items" and m.args.search == nil, "no search sent")
+reply(m, RECENT)
+ok(Controls.Tile1Name.String == "Santana" and Controls.Tile2Art.IsInvisible and #Controls.Items.Choices == 1, "filtered by name")
+while #Q.http > 0 do Q.httpReply("", 404, "") end
+
+-- One repeat button, and the split position texts.
+event("queue_updated", "lounge", queue("lounge", { state = "playing", current_item = TRACK, elapsed_time = 96 }))
+event("player_updated", "lounge", player("lounge", "Lounge", { playback_state = "playing" }))
+ok(Controls.ElapsedText.String == "1:36" and Controls.DurationText.String == "5:20", "elapsed and duration texts")
+ok(Controls.RepeatNext.Legend == "Repeat: Off", "repeat button shows the mode")
+Q.press("RepeatNext")
+ok(sent().command == "player_queues/repeat" and sent().args.repeat_mode == "all" and Controls.RepeatNext.Legend == "Repeat: All", "off to all")
+Q.press("RepeatNext")
+ok(sent().args.repeat_mode == "one" and Controls.Repeat.String == "One", "all to one")
+Q.press("RepeatNext")
+ok(sent().args.repeat_mode == "off", "one to off")
+
+-- Tiles are cleared when the connection goes.
+s.Closed(s)
+ok(Controls.Tile1Art.IsInvisible and Controls.Tile1Name.String == "" and Controls.PageText.String == "1 / 1", "tiles cleared offline")
+start({ ["Tiles"] = 0 })
+ready()
+ok(Controls.Tile1Art == nil and Controls.Items.Choices[1] == "Morning", "no tiles: the list still works")
+
+-- Every control is on a page, and the touch screen page holds the tiles.
+Q.load(PLUGIN)
+local props = { page_index = { Value = 2 } }
+for _, p in ipairs(GetProperties()) do props[p.Name] = { Value = p.Value } end
+local touch = GetControlLayout(props)
+ok(touch.Tile40Art and touch.AlbumArt and touch.TabRecent and touch.PlayPause and not touch.Token, "touch screen page")
+local right = 0
+for i = 1, 5 do right = math.max(right, touch["Tile" .. i .. "Art"].Position[1]) end
+ok(touch.Tile6Art.Position[1] == touch.Tile1Art.Position[1] and touch.Tile6Art.Position[2] > touch.Tile1Art.Position[2]
+  and touch.Tile5Art.Position[1] == right, "five tiles to a row")
 
 print(pass .. " checks passed")

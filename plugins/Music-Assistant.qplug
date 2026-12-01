@@ -1,6 +1,8 @@
 -- Music Assistant plugin for Q-SYS (https://music-assistant.io). One plugin block controls
 -- one Music Assistant player: now playing with album art, transport, volume, and starting
 -- playlists, radio stations, albums, artists and tracks from the library or from presets.
+-- The "Touch Screen" page lays the controls out for a portrait touch panel: now playing,
+-- transport, tabs and a grid of cover-art tiles that play when touched.
 --
 -- Transport: a persistent WebSocket to ws://<host>:8095/ws. The server pushes player and
 -- queue changes, so nothing is polled. Servers from 2.7 (API schema 28) need an access
@@ -14,24 +16,30 @@
 
 PluginInfo = {
   Name = "Music Assistant~Player",
-  Version = "0.1.1",
-  BuildVersion = "0.1.1.0",
+  Version = "0.2.0",
+  BuildVersion = "0.2.0.0",
   Id = "7d0b6c1e-5f0a-4c53-9a43-2e8f0c6b91d4",
   Author = "qsys-plugins",
   Description = "Music Assistant player: now playing, album art, transport, volume, and playing playlists, radio and library items",
 }
 
+local PAGES = { "Control", "Touch Screen" }
+-- tab: the tab button's control name and its legend on the touch screen page.
 local TYPES = {
-  { name = "Playlists", path = "playlists" }, { name = "Radio", path = "radios" },
-  { name = "Albums", path = "albums", byArtist = true }, { name = "Artists", path = "artists" },
-  { name = "Tracks", path = "tracks", byArtist = true }, { name = "Podcasts", path = "podcasts" },
-  { name = "Audiobooks", path = "audiobooks" },
+  { name = "Recently Played", recent = true, tab = "TabRecent", legend = "Recent" },
+  { name = "Albums", path = "albums", byArtist = true, tab = "TabAlbums", legend = "Albums" },
+  { name = "Artists", path = "artists", tab = "TabArtists", legend = "Artists" },
+  { name = "Playlists", path = "playlists", tab = "TabPlaylists", legend = "Playlists" },
+  { name = "Tracks", path = "tracks", byArtist = true, tab = "TabTracks", legend = "Songs" },
+  { name = "Radio", path = "radios", tab = "TabRadio", legend = "Radio" },
+  { name = "Podcasts", path = "podcasts", tab = "TabPodcasts", legend = "Podcasts" },
+  { name = "Audiobooks", path = "audiobooks", tab = "TabAudiobooks", legend = "Books" },
 }
 local PLAY_MODES = {
   { name = "Replace Queue", option = "replace" }, { name = "Play Now", option = "play" },
   { name = "Play Next", option = "next" }, { name = "Add to Queue", option = "add" },
 }
-local REPEATS = { { name = "Off", mode = "off" }, { name = "One", mode = "one" }, { name = "All", mode = "all" } }
+local REPEATS = { { name = "Off", mode = "off" }, { name = "All", mode = "all" }, { name = "One", mode = "one" } }
 local TRANSPORT = {
   { name = "Previous", cmd = "previous", legend = "|<" }, { name = "Play", cmd = "play", legend = "Play" },
   { name = "Pause", cmd = "pause", legend = "Pause" }, { name = "PlayPause", cmd = "play_pause", legend = "Play/Pause" },
@@ -46,8 +54,17 @@ function GetPrettyName(props)
   return "Music Assistant\n" .. PluginInfo.Version
 end
 
+function GetPages(props)
+  local pages = {}
+  for i, name in ipairs(PAGES) do pages[i] = { name = name } end
+  return pages
+end
+
 function GetProperties()
   return {
+    -- Cover-art tiles on the touch screen page, and how many sit side by side there.
+    { Name = "Tiles", Type = "integer", Min = 0, Max = 100, Value = 40 },
+    { Name = "Tile Columns", Type = "integer", Min = 1, Max = 10, Value = 5 },
     { Name = "Presets", Type = "integer", Min = 0, Max = 16, Value = 8 },
     -- Most library items listed at once. Narrow the list with Search.
     { Name = "Library Items", Type = "integer", Min = 10, Max = 500, Value = 100 },
@@ -91,11 +108,14 @@ function GetControls(props)
   add("Position", { ControlType = "Knob", ControlUnit = "Integer", Min = 0, Max = 86400 }, "Output")
   add("Duration", { ControlType = "Knob", ControlUnit = "Integer", Min = 0, Max = 86400 }, "Output")
   text("PositionText", "Output")
+  text("ElapsedText", "Output")
+  text("DurationText", "Output")
   add("Progress", { ControlType = "Knob", ControlUnit = "Percent", Min = 0, Max = 100 }, "Both")
 
   for _, t in ipairs(TRANSPORT) do trigger(t.name, "Input") end
   toggle("Shuffle")
   entry("Repeat", "Both")
+  trigger("RepeatNext", "Input")
   toggle("Power")
   add("Volume", { ControlType = "Knob", ControlUnit = "Integer", Min = 0, Max = 100 }, "Both")
   toggle("Mute")
@@ -112,6 +132,15 @@ function GetControls(props)
   trigger("PlaySelected", "Input")
   entry("PlayURI", "Input")
 
+  for _, t in ipairs(TYPES) do toggle(t.tab) end
+  trigger("PagePrevious", "Input")
+  trigger("PageNext", "Input")
+  text("PageText", "Output")
+  for i = 1, props["Tiles"].Value do
+    trigger("Tile" .. i .. "Art", "Input")
+    text("Tile" .. i .. "Name")
+  end
+
   for i = 1, props["Presets"].Value do
     entry("Preset" .. i .. "Name", "Both")
     entry("Preset" .. i .. "URI", "Both")
@@ -121,7 +150,98 @@ function GetControls(props)
   return c
 end
 
+-- The touch screen page: portrait, to be copied to a UCI as it is or rearranged.
+local function touchLayout(props)
+  local layout, graphics = {}, {}
+  local tiles, cols = props["Tiles"].Value, props["Tile Columns"].Value
+  local CELL, ART, M = 108, 100, 12
+  local W = math.max(cols * CELL + 2 * M - (CELL - ART), 520)
+  local inner = W - 2 * M
+  local GREEN, WHITE, DARK, GREY = { 46, 160, 67 }, { 255, 255, 255 }, { 40, 40, 40 }, { 120, 120, 120 }
+  local y = M
+
+  local function put(name, pretty, x, w, h, more)
+    local l = { PrettyName = pretty, Position = { x, y }, Size = { w, h } }
+    for k, v in pairs(more or {}) do l[k] = v end
+    layout[name] = l
+  end
+  local function flat(legend, more)
+    local l = { Style = "Button", Legend = legend, Color = WHITE, UnlinkOffColor = true, OffColor = WHITE,
+      TextColor = DARK, StrokeWidth = 0, CornerRadius = 8, FontSize = 12 }
+    for k, v in pairs(more or {}) do l[k] = v end
+    return l
+  end
+  local function plain(size, more)
+    local l = { HTextAlign = "Left", FontSize = size, Color = WHITE, StrokeWidth = 0, TextColor = DARK }
+    for k, v in pairs(more or {}) do l[k] = v end
+    return l
+  end
+
+  local height = M + 130 + 28 + 52 + 34 + 40 + math.ceil(tiles / cols) * (ART + 26) + (tiles > 0 and 40 or 0) + M
+  graphics[1] = { Type = "GroupBox", Fill = WHITE, StrokeWidth = 0, CornerRadius = 0, Position = { 0, 0 }, Size = { W, height } }
+
+  -- Now playing
+  local x = M + 130
+  put("AlbumArt", "Now Playing~Album Art", M, 120, 120, { Style = "Button", Legend = "", StrokeWidth = 0, CornerRadius = 8 })
+  y = y + 10; put("Title", "Now Playing~Title", x, W - x - M, 34, plain(20, { FontStyle = "Bold" }))
+  y = y + 38; put("Artist", "Now Playing~Artist", x, W - x - M, 24, plain(13, { TextColor = GREY }))
+  y = y + 26; put("Album", "Now Playing~Album", x, W - x - M, 24, plain(13, { TextColor = GREY }))
+  y = M + 130
+  put("ElapsedText", "Now Playing~Elapsed", M, 50, 20, plain(11, { HTextAlign = "Right", TextColor = GREY }))
+  put("Progress", "Now Playing~Progress", M + 56, inner - 112, 20, { Style = "Fader", Color = GREEN })
+  put("DurationText", "Now Playing~Duration Text", W - M - 50, 50, 20, plain(11, { TextColor = GREY }))
+  y = y + 28
+
+  -- Transport
+  local keys = { { "Shuffle", "Transport~Shuffle", "Shuffle", 70 }, { "Previous", "Transport~Previous", "|<", 60 },
+    { "PlayPause", "Transport~PlayPause", "Play / Pause", 110 }, { "Next", "Transport~Next", ">|", 60 },
+    { "RepeatNext", "Transport~Repeat Next", "Repeat", 90 } }
+  local total = 0
+  for _, k in ipairs(keys) do total = total + k[4] end
+  local gap = math.min(24, (inner - total) / (#keys - 1))
+  x = M + (inner - total - gap * (#keys - 1)) / 2
+  for _, k in ipairs(keys) do
+    local more = k[1] == "PlayPause" and { Color = GREEN, OffColor = GREEN, TextColor = WHITE, CornerRadius = 20, FontStyle = "Bold" }
+      or (k[1] == "Shuffle" and { UnlinkOffColor = true, Color = GREEN } or nil)
+    put(k[1], k[2], x, k[4], 40, flat(k[3], more))
+    x = x + k[4] + gap
+  end
+  y = y + 52
+
+  -- Volume and search
+  put("Mute", "Player~Mute", M, 50, 24, flat("Mute", { Color = { 200, 60, 60 } }))
+  put("Volume", "Player~Volume", M + 56, inner / 2 - 62, 24, { Style = "Fader", Color = GREEN })
+  put("Search", "Library~Search", M + inner / 2 + 6, inner / 2 - 6, 24, { Style = "Text", FontSize = 12 })
+  y = y + 34
+
+  -- Tabs
+  local tabW = inner / #TYPES
+  for i, t in ipairs(TYPES) do
+    put(t.tab, "Library~Tab " .. t.name, M + (i - 1) * tabW + 2, tabW - 4, 28,
+      flat(t.legend, { Color = GREEN, CornerRadius = 14, FontSize = 11 }))
+  end
+  y = y + 40
+
+  -- Tiles
+  local left = M + (inner - (cols * CELL - (CELL - ART))) / 2
+  for i = 1, tiles do
+    local col = (i - 1) % cols
+    local tx = left + col * CELL
+    layout["Tile" .. i .. "Art"] = { PrettyName = "Tile " .. i .. "~Play", Position = { tx, y }, Size = { ART, ART },
+      Style = "Button", Legend = "", Color = { 235, 235, 235 }, TextColor = DARK, StrokeWidth = 0, CornerRadius = 8,
+      FontSize = 10, WordWrap = true }
+    layout["Tile" .. i .. "Name"] = { PrettyName = "Tile " .. i .. "~Name", Position = { tx - 3, y + ART + 2 }, Size = { ART + 6, 16 },
+      HTextAlign = "Center", FontSize = 10, FontStyle = "Bold", Color = WHITE, StrokeWidth = 0, TextColor = DARK }
+    if col == cols - 1 or i == tiles then y = y + ART + 26 end
+  end
+  put("PagePrevious", "Library~Page Previous", W / 2 - 110, 60, 28, flat("<"))
+  put("PageText", "Library~Page", W / 2 - 40, 80, 28, plain(12, { HTextAlign = "Center", TextColor = GREY }))
+  put("PageNext", "Library~Page Next", W / 2 + 50, 60, 28, flat(">"))
+  return layout, graphics
+end
+
 function GetControlLayout(props)
+  if PAGES[props["page_index"].Value] == "Touch Screen" then return touchLayout(props) end
   local layout, graphics = {}, {}
   local W, ROW, LBL, ART = 470, 22, 100, 150
   local y = 6
@@ -213,12 +333,14 @@ if Controls then
   local rapidjson = require("rapidjson")
 
   local PRESETS = Properties["Presets"].Value
+  local TILES = Properties["Tiles"].Value
   local LIB_LIMIT = Properties["Library Items"].Value
   local ART_SIZE = tonumber(Properties["Art Size (px)"].Value) or 0 -- 0: art off
   local PORT = Properties["Port"].Value
   local DEBUG = Properties["Debug"].Value
   local RECONNECT_S, PING_S, HOLD_S, VOLUME_S, ART_TIMEOUT_S = 5, 30, 2, 0.2, 10
   local AUTH_SCHEMA, PROXY_ID_SCHEMA = 28, 31
+  local TILE_ART, TILE_LOADS, TILE_CACHE = 160, 4, 300 -- tile art size, downloads at once, pictures kept
 
   local function dbg(...) if DEBUG then print("[MusicAssistant]", ...) end end
   local function trim(s) return tostring(s or ""):match("^%s*(.-)%s*$") end
@@ -252,6 +374,9 @@ if Controls then
   local loaded = false            -- the player list has arrived
   local artUrl, artGen = nil, 0
   local uriByLabel, libGen = {}, 0
+  local libItems, page = {}, 1    -- { label, uri, urls } in list order; tile page shown
+  local tileGen, tileEpoch, tileJobs, tileActive = 0, 0, {}, 0
+  local tileCache, tileCached = {}, 0
   local reconnectTimer, pingTimer, tickTimer = Timer.New(), Timer.New(), Timer.New()
   local holdTimer, volumeTimer = Timer.New(), Timer.New()
 
@@ -319,19 +444,13 @@ if Controls then
     Controls.AlbumArt.Legend = ""
   end
 
-  -- Sets the art from a list of URLs, trying the next one if a download fails.
-  local function loadArt(urls)
-    local url = urls[1]
-    if url == artUrl then return end
-    artUrl = url
-    artGen = artGen + 1
-    Controls.ArtURL.String = url or ""
-    if not url or ART_SIZE == 0 then clearArt(); return end
-    local gen, n = artGen, 0
+  -- Downloads the first of the URLs that works. cb(picture as a button legend, url), or cb(nil).
+  local function fetch(urls, cb)
+    local n = 0
     local function try()
       n = n + 1
       local this = urls[n]
-      if not this then clearArt(); return end
+      if not this then cb(nil); return end
       local own = this:sub(1, #host + 8) == "http://" .. host .. ":"
       HttpClient.Download({
         Url = this,
@@ -339,11 +458,9 @@ if Controls then
         -- The token only ever goes to the Music Assistant server itself.
         Headers = (own and token ~= "") and { ["Authorization"] = "Bearer " .. token } or {},
         EventHandler = function(_, code, data)
-          if gen ~= artGen then return end
           dbg("art", code, this)
           if code == 200 and type(data) == "string" and #data > 0 then
-            Controls.ArtURL.String = this
-            Controls.AlbumArt.Legend = rapidjson.encode({ DrawChrome = false, IconData = Crypto.Base64Encode(data) })
+            cb(rapidjson.encode({ DrawChrome = false, IconData = Crypto.Base64Encode(data) }), this)
           else
             try()
           end
@@ -353,9 +470,25 @@ if Controls then
     try()
   end
 
-  local function imageOf(item)
-    if isTable(item.image) then return item.image end
-    local media = item.media_item
+  -- Sets the art from a list of URLs, trying the next one if a download fails.
+  local function loadArt(urls)
+    local url = urls[1]
+    if url == artUrl then return end
+    artUrl = url
+    artGen = artGen + 1
+    Controls.ArtURL.String = url or ""
+    if not url or ART_SIZE == 0 then clearArt(); return end
+    local gen = artGen
+    fetch(urls, function(legend, from)
+      if gen ~= artGen then return end
+      if not legend then clearArt(); return end
+      Controls.ArtURL.String = from
+      Controls.AlbumArt.Legend = legend
+    end)
+  end
+
+  -- The picture of a track, album, artist, playlist or station.
+  local function imageFrom(media)
     if not isTable(media) then return nil end
     if isTable(media.image) then return media.image end
     local images = isTable(media.metadata) and media.metadata.images
@@ -363,26 +496,77 @@ if Controls then
       for _, img in ipairs(images) do if isTable(img) and img.type == "thumb" then return img end end
       if isTable(images[1]) then return images[1] end
     end
+    if isTable(media.album) and isTable(media.album.image) then return media.album.image end
   end
 
-  -- URLs to try for the art of what is playing, best first.
-  local function artUrls(item, media)
+  -- URLs to try for a picture at this size, best first.
+  local function imageUrls(img, size)
     local urls = {}
-    local img = item and imageOf(item)
-    if img and type(img.path) == "string" and img.path ~= "" then
+    if isTable(img) and type(img.path) == "string" and img.path ~= "" then
       local base = "http://" .. host .. ":" .. PORT .. "/imageproxy"
-      local size = ART_SIZE > 0 and ART_SIZE or 256
       if schema >= PROXY_ID_SCHEMA and type(img.proxy_id) == "string" and img.proxy_id ~= "" then
         urls[#urls + 1] = base .. "/" .. urlEncode(img.proxy_id) .. "?size=" .. size
       end
-      -- The server expects the path encoded twice.
+      -- Older servers: by path, which they expect encoded twice.
       urls[#urls + 1] = base .. "?path=" .. urlEncode(urlEncode(img.path)) .. "&provider="
         .. urlEncode(str(img.provider)) .. "&size=" .. size
       if img.remotely_accessible == true and img.path:find("^https?://") then urls[#urls + 1] = img.path end
     end
+    return urls
+  end
+
+  -- URLs to try for the art of what is playing, best first.
+  local function artUrls(item, media)
+    local urls = imageUrls(item and (isTable(item.image) and item.image or imageFrom(item.media_item)),
+      ART_SIZE > 0 and ART_SIZE or 256)
     local direct = media and media.image_url
     if type(direct) == "string" and direct:find("^https?://") then urls[#urls + 1] = direct end
     return urls
+  end
+
+  ---------------------------------------------------------------------------
+  -- Tiles
+  ---------------------------------------------------------------------------
+  local function pumpTiles()
+    while tileActive < TILE_LOADS and #tileJobs > 0 do
+      local job = table.remove(tileJobs, 1)
+      local gen, epoch = tileGen, tileEpoch
+      tileActive = tileActive + 1
+      fetch(job.urls, function(legend)
+        if epoch ~= tileEpoch then return end -- from before a reconnect
+        tileActive = tileActive - 1
+        if legend then
+          if tileCached >= TILE_CACHE then tileCache, tileCached = {}, 0 end
+          if not tileCache[job.urls[1]] then tileCached = tileCached + 1 end
+          tileCache[job.urls[1]] = legend
+          if gen == tileGen then Controls["Tile" .. job.tile .. "Art"].Legend = legend end
+        end
+        pumpTiles()
+      end)
+    end
+  end
+
+  -- Shows one page of the library list on the tiles. A tile shows its name until its
+  -- picture has arrived, and keeps showing it if there is none.
+  local function showTiles()
+    if TILES == 0 then return end
+    tileGen = tileGen + 1
+    tileJobs = {}
+    local pages = math.max(1, math.ceil(#libItems / TILES))
+    page = math.max(1, math.min(page, pages))
+    Controls.PageText.String = page .. " / " .. pages
+    for i = 1, TILES do
+      local item = libItems[(page - 1) * TILES + i]
+      local art, name = Controls["Tile" .. i .. "Art"], Controls["Tile" .. i .. "Name"]
+      name.String = item and item.label or ""
+      art.IsInvisible, name.IsInvisible = item == nil, item == nil
+      local legend = item and item.label or ""
+      local key = item and ART_SIZE > 0 and item.urls[1]
+      if key and tileCache[key] then legend = tileCache[key]
+      elseif key then tileJobs[#tileJobs + 1] = { tile = i, urls = item.urls } end
+      art.Legend = legend
+    end
+    pumpTiles()
   end
 
   ---------------------------------------------------------------------------
@@ -400,13 +584,20 @@ if Controls then
     Controls.Position.Value = pos
     Controls.Duration.Value = posDuration
     Controls.PositionText.String = posKey and (clock(pos) .. (posDuration > 0 and (" / " .. clock(posDuration)) or "")) or ""
+    Controls.ElapsedText.String = posKey and clock(pos) or ""
+    Controls.DurationText.String = posDuration > 0 and clock(posDuration) or ""
     if not held.Progress then Controls.Progress.Value = posDuration > 0 and (pos / posDuration * 100) or 0 end
+  end
+
+  local function showRepeat(name)
+    Controls.Repeat.String = name
+    Controls.RepeatNext.Legend = "Repeat: " .. name
   end
 
   local function showNothing()
     for _, name in ipairs({ "Title", "Artist", "Album", "State" }) do Controls[name].String = "" end
     for _, name in ipairs({ "Playing", "PlayerAvailable", "Shuffle", "Power", "Mute" }) do Controls[name].Boolean = false end
-    Controls.Repeat.String = REPEATS[1].name
+    showRepeat(REPEATS[1].name)
     posKey, posBase, posDuration, posPlaying = nil, 0, 0, false
     showPosition()
     loadArt({})
@@ -455,7 +646,7 @@ if Controls then
     if not held.Repeat then
       local name = REPEATS[1].name
       for _, r in ipairs(REPEATS) do if q and q.repeat_mode == r.mode then name = r.name end end
-      Controls.Repeat.String = name
+      showRepeat(name)
     end
 
     -- The position only restarts from the server's figure when that figure is new.
@@ -510,35 +701,57 @@ if Controls then
     Controls.SelectedURI.String = uriByLabel[Controls.Items.String] or ""
   end
 
+  -- The media type in use, with its tab lit.
+  local function mediaType()
+    local kind = choice(Controls.MediaType, TYPES, TYPES[1])
+    for _, t in ipairs(TYPES) do Controls[t.tab].Boolean = t == kind end
+    return kind
+  end
+
+  local function showLibrary(kind, result, search)
+    local labels = {}
+    uriByLabel, libItems = {}, {}
+    for _, item in ipairs(isTable(result) and result or {}) do
+      local name = isTable(item) and first(item.name, item.uri) or ""
+      -- The recently played list cannot be searched by the server.
+      if name ~= "" and str(item.uri) ~= "" and (not search or name:lower():find(search:lower(), 1, true)) then
+        local label = name
+        local by = kind.byArtist and artistNames(item) or ""
+        if by ~= "" then label = label .. " - " .. by end
+        local base, n = label, 1
+        while uriByLabel[label] do n = n + 1; label = base .. " (" .. n .. ")" end
+        uriByLabel[label] = item.uri
+        labels[#labels + 1] = label
+        libItems[#libItems + 1] = { label = name, uri = item.uri, urls = imageUrls(imageFrom(item), TILE_ART) }
+      end
+    end
+    Controls.Items.Choices = labels
+    if not uriByLabel[Controls.Items.String] then Controls.Items.String = "" end
+    showSelected()
+    page = 1
+    showTiles()
+  end
+
   local function loadLibrary()
     libGen = libGen + 1
     local gen = libGen
+    local kind = mediaType()
     if not ready then return end
-    local kind = choice(Controls.MediaType, TYPES, TYPES[1])
     local search = trim(Controls.Search.String)
-    send("music/" .. kind.path .. "/library_items", {
-      limit = LIB_LIMIT, offset = 0,
-      search = search ~= "" and search or nil,
-      favorite = Controls.FavouritesOnly.Boolean and true or nil,
-    }, function(result, err)
+    search = search ~= "" and search or nil
+    local command, args, filter
+    if kind.recent then
+      -- Without artists: playing a track also records its artist, which would fill half the list.
+      command, filter = "music/recently_played_items", search
+      args = { limit = LIB_LIMIT, media_types = { "track", "album", "playlist", "radio", "podcast", "audiobook" } }
+    else
+      command = "music/" .. kind.path .. "/library_items"
+      args = { limit = LIB_LIMIT, offset = 0, search = search, favorite = Controls.FavouritesOnly.Boolean and true or nil }
+    end
+    send(command, args, function(result, err)
       if gen ~= libGen then return end
       setError(kind.name, err)
-      local labels = {}
-      uriByLabel = {}
-      for _, item in ipairs(isTable(result) and result or {}) do
-        if isTable(item) and str(item.uri) ~= "" then
-          local label = first(item.name, item.uri)
-          local by = kind.byArtist and artistNames(item) or ""
-          if by ~= "" then label = label .. " - " .. by end
-          local base, n = label, 1
-          while uriByLabel[label] do n = n + 1; label = base .. " (" .. n .. ")" end
-          uriByLabel[label] = item.uri
-          labels[#labels + 1] = label
-        end
-      end
-      Controls.Items.Choices = labels
-      if not uriByLabel[Controls.Items.String] then Controls.Items.String = "" end
-      showSelected()
+      showLibrary(kind, result, filter)
     end)
   end
 
@@ -633,11 +846,23 @@ if Controls then
   Controls.Repeat.EventHandler = function(c)
     for _, r in ipairs(REPEATS) do
       if r.name == c.String then
-        if queueCmd("Repeat", "repeat", { repeat_mode = r.mode }) then hold("Repeat") end
+        if queueCmd("Repeat", "repeat", { repeat_mode = r.mode }) then
+          hold("Repeat")
+          showRepeat(r.name)
+        end
         return
       end
     end
     show()
+  end
+  -- One button for touch screens: Off, All, One, and round again.
+  Controls.RepeatNext.EventHandler = function()
+    local nextOne = REPEATS[1]
+    for i, r in ipairs(REPEATS) do
+      if r.name == Controls.Repeat.String then nextOne = REPEATS[i % #REPEATS + 1] end
+    end
+    Controls.Repeat.String = nextOne.name
+    Controls.Repeat.EventHandler(Controls.Repeat)
   end
 
   Controls.Progress.EventHandler = function(c)
@@ -662,6 +887,22 @@ if Controls then
   Controls.PlayURI.EventHandler = function(c)
     if trim(c.String) == "" then return end
     playMedia("Play URI", c.String, choice(Controls.PlayMode, PLAY_MODES, PLAY_MODES[1]).option)
+  end
+
+  for _, t in ipairs(TYPES) do
+    Controls[t.tab].EventHandler = function()
+      Controls.MediaType.String = t.name
+      loadLibrary()
+    end
+  end
+  Controls.PagePrevious.EventHandler = function() page = page - 1; showTiles() end
+  Controls.PageNext.EventHandler = function() page = page + 1; showTiles() end
+  for i = 1, TILES do
+    Controls["Tile" .. i .. "Art"].EventHandler = function()
+      local item = libItems[(page - 1) * TILES + i]
+      if not item then return end
+      playMedia(item.label, item.uri, choice(Controls.PlayMode, PLAY_MODES, PLAY_MODES[1]).option)
+    end
   end
 
   for i = 1, PRESETS do
@@ -769,6 +1010,8 @@ if Controls then
     dropConnection()
     players, queues, current = {}, {}, nil
     showNothing()
+    tileEpoch, tileActive, libItems = tileEpoch + 1, 0, {}
+    showTiles()
     setStatus(4, text)
     reconnectTimer:Stop()
     reconnectTimer:Start(RECONNECT_S)
@@ -782,7 +1025,9 @@ if Controls then
     showNothing()
     Controls.Server.String = ""
     setError()
-    choice(Controls.MediaType, TYPES, TYPES[1])
+    tileEpoch, tileActive, libItems = tileEpoch + 1, 0, {}
+    showTiles()
+    mediaType()
     choice(Controls.PlayMode, PLAY_MODES, PLAY_MODES[1])
     choice(Controls.Repeat, REPEATS, REPEATS[1])
     host, token = trim(Controls.Host.String), trim(Controls.Token.String)

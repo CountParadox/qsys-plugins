@@ -156,7 +156,16 @@ function Q.load(path, propOverrides)
   Properties = {}
   for _, p in ipairs(GetProperties()) do Properties[p.Name] = { Value = p.Value } end
   for k, v in pairs(propOverrides or {}) do assert(Properties[k], "no property " .. k); Properties[k].Value = v end
-  local layout, graphics = GetControlLayout(Properties)
+  -- With pages, a control only has to be laid out on one of them.
+  local layout, graphics = {}, {}
+  local pages = GetPages and GetPages(Properties) or { {} }
+  for i = 1, #pages do
+    Properties.page_index = { Value = i }
+    local l, g = GetControlLayout(Properties)
+    for name, item in pairs(l) do layout[name] = layout[name] or item end
+    for _, item in ipairs(g or {}) do graphics[#graphics + 1] = item end
+  end
+  Properties.page_index = nil
   Q.layout, Q.graphics = layout, graphics
   Controls = {}
   for _, d in ipairs(GetControls(Properties)) do
