@@ -362,7 +362,7 @@ ok(Controls.MediaType.String == "Recently Played" and Controls.TabRecent.Boolean
   "recently played by default, its tab lit")
 ready({ schema = 65 })
 m = find("music/recently_played_items")
-ok(m and m.args.limit == 100 and m.args.search == nil and m.args.media_types[1] == "track" and #m.args.media_types == 6,
+ok(m and m.args.limit == 100 and m.args.search == nil and m.args.media_types[1] == "track" and #m.args.media_types == 4,
   "asks for the recently played items, artists left out")
 reply(m, RECENT)
 ok(Controls.Tile1Name.String == "Roar" and Controls.Tile3Name.String == "Home" and Controls.Tile4Name.String == "Perfect", "tile names")
@@ -459,6 +459,9 @@ for _, p in ipairs(GetProperties()) do props[p.Name] = { Value = p.Value } end
 local touch = GetControlLayout(props)
 ok(touch.Tile9Art and not touch.Tile10Art and touch.AlbumArt and touch.TabRecent and touch.PlayPause and not touch.Token,
   "touch screen page, nine tiles by default")
+ok(not (touch.Volume or touch.Mute or touch.Search) and Controls.Volume and Controls.Search,
+  "no volume or search on the touch screen page; they stay on the control page")
+ok(touch.TabRadio and not Controls.TabPodcasts and not Controls.TabAudiobooks, "music tabs only")
 ok(touch.Tile4Art.Position[1] == touch.Tile1Art.Position[1] and touch.Tile4Art.Position[2] > touch.Tile1Art.Position[2]
   and touch.Tile3Art.Position[2] == touch.Tile1Art.Position[2], "three tiles to a row")
 ok(touch.Tile1Art.Size[1] == 172 and touch.Tile3Art.Position[1] + 172 == 556 - 12, "tiles fill the width")

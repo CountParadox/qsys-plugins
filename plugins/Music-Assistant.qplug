@@ -2,7 +2,9 @@
 -- one Music Assistant player: now playing with album art, transport, volume, and starting
 -- playlists, radio stations, albums, artists and tracks from the library or from presets.
 -- The "Touch Screen" page lays the controls out for a portrait touch panel: now playing,
--- transport, tabs and a grid of cover-art tiles that play when touched.
+-- transport, tabs and a grid of cover-art tiles that play when touched. That page is for
+-- choosing and controlling background music: it has no volume or search, which stay on the
+-- Control page.
 --
 -- Transport: a persistent WebSocket to ws://<host>:8095/ws. The server pushes player and
 -- queue changes, so nothing is polled. Servers from 2.7 (API schema 28) need an access
@@ -16,8 +18,8 @@
 
 PluginInfo = {
   Name = "Music Assistant~Player",
-  Version = "0.2.1",
-  BuildVersion = "0.2.1.0",
+  Version = "0.3.0",
+  BuildVersion = "0.3.0.0",
   Id = "7d0b6c1e-5f0a-4c53-9a43-2e8f0c6b91d4",
   Author = "qsys-plugins",
   Description = "Music Assistant player: now playing, album art, transport, volume, and playing playlists, radio and library items",
@@ -32,8 +34,6 @@ local TYPES = {
   { name = "Playlists", path = "playlists", tab = "TabPlaylists", legend = "Playlists" },
   { name = "Tracks", path = "tracks", byArtist = true, tab = "TabTracks", legend = "Songs" },
   { name = "Radio", path = "radios", tab = "TabRadio", legend = "Radio" },
-  { name = "Podcasts", path = "podcasts", tab = "TabPodcasts", legend = "Podcasts" },
-  { name = "Audiobooks", path = "audiobooks", tab = "TabAudiobooks", legend = "Books" },
 }
 local PLAY_MODES = {
   { name = "Replace Queue", option = "replace" }, { name = "Play Now", option = "play" },
@@ -184,7 +184,7 @@ local function touchLayout(props)
     return l
   end
 
-  local height = M + 130 + 28 + 52 + 34 + 40 + math.ceil(tiles / cols) * (ART + 26) + (tiles > 0 and 40 or 0) + M
+  local height = M + 130 + 28 + 56 + 40 + math.ceil(tiles / cols) * (ART + 26) + (tiles > 0 and 40 or 0) + M
   graphics[1] = { Type = "GroupBox", Fill = WHITE, StrokeWidth = 0, CornerRadius = 0, Position = { 0, 0 }, Size = { W, height } }
 
   -- Now playing
@@ -213,19 +213,13 @@ local function touchLayout(props)
     put(k[1], k[2], x, k[4], 40, flat(k[3], more))
     x = x + k[4] + gap
   end
-  y = y + 52
-
-  -- Volume and search
-  put("Mute", "Player~Mute", M, 50, 24, flat("Mute", { Color = { 200, 60, 60 } }))
-  put("Volume", "Player~Volume", M + 56, inner / 2 - 62, 24, { Style = "Fader", Color = GREEN })
-  put("Search", "Library~Search", M + inner / 2 + 6, inner / 2 - 6, 24, { Style = "Text", FontSize = 12 })
-  y = y + 34
+  y = y + 56
 
   -- Tabs
   local tabW = inner / #TYPES
   for i, t in ipairs(TYPES) do
     put(t.tab, "Library~Tab " .. t.name, M + (i - 1) * tabW + 2, tabW - 4, 28,
-      flat(t.legend, { Color = GREEN, CornerRadius = 14, FontSize = 11 }))
+      flat(t.legend, { Color = GREEN, CornerRadius = 14, FontSize = 12 }))
   end
   y = y + 40
 
@@ -755,7 +749,7 @@ if Controls then
     if kind.recent then
       -- Without artists: playing a track also records its artist, which would fill half the list.
       command, filter = "music/recently_played_items", search
-      args = { limit = LIB_LIMIT, media_types = { "track", "album", "playlist", "radio", "podcast", "audiobook" } }
+      args = { limit = LIB_LIMIT, media_types = { "track", "album", "playlist", "radio" } }
     else
       command = "music/" .. kind.path .. "/library_items"
       args = { limit = LIB_LIMIT, offset = 0, search = search, favorite = Controls.FavouritesOnly.Boolean and true or nil }
