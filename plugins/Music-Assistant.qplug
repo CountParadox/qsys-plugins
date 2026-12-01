@@ -1,0 +1,839 @@
+-- Music Assistant plugin for Q-SYS (https://music-assistant.io). One plugin block controls
+-- one Music Assistant player: now playing with album art, transport, volume, and starting
+-- playlists, radio stations, albums, artists and tracks from the library or from presets.
+--
+-- Transport: a persistent WebSocket to ws://<host>:8095/ws. The server pushes player and
+-- queue changes, so nothing is polled. Servers from 2.7 (API schema 28) need an access
+-- token. Album art is fetched over HTTP from the server's image proxy, scaled down by the
+-- server, and shown on a button.
+--
+-- Nothing is sent from saved control states at startup. Commands are never retried, or
+-- held while offline. The access token is stored in the design file.
+--
+-- Requirements: Q-SYS Designer 9.8 or newer (Lua WebSocket).
+
+PluginInfo = {
+  Name = "Music Assistant~Player",
+  Version = "0.1.0",
+  BuildVersion = "0.1.0.0",
+  Id = "7d0b6c1e-5f0a-4c53-9a43-2e8f0c6b91d4",
+  Author = "qsys-plugins",
+  Description = "Music Assistant player: now playing, album art, transport, volume, and playing playlists, radio and library items",
+}
+
+local TYPES = {
+  { name = "Playlists", path = "playlists" }, { name = "Radio", path = "radios" },
+  { name = "Albums", path = "albums", byArtist = true }, { name = "Artists", path = "artists" },
+  { name = "Tracks", path = "tracks", byArtist = true }, { name = "Podcasts", path = "podcasts" },
+  { name = "Audiobooks", path = "audiobooks" },
+}
+local PLAY_MODES = {
+  { name = "Replace Queue", option = "replace" }, { name = "Play Now", option = "play" },
+  { name = "Play Next", option = "next" }, { name = "Add to Queue", option = "add" },
+}
+local REPEATS = { { name = "Off", mode = "off" }, { name = "One", mode = "one" }, { name = "All", mode = "all" } }
+local TRANSPORT = {
+  { name = "Previous", cmd = "previous", legend = "|<" }, { name = "Play", cmd = "play", legend = "Play" },
+  { name = "Pause", cmd = "pause", legend = "Pause" }, { name = "PlayPause", cmd = "play_pause", legend = "Play/Pause" },
+  { name = "Stop", cmd = "stop", legend = "Stop" }, { name = "Next", cmd = "next", legend = ">|" },
+}
+
+function GetColor(props)
+  return { 120, 90, 200 }
+end
+
+function GetPrettyName(props)
+  return "Music Assistant\n" .. PluginInfo.Version
+end
+
+function GetProperties()
+  return {
+    { Name = "Presets", Type = "integer", Min = 0, Max = 16, Value = 8 },
+    -- Most library items listed at once. Narrow the list with Search.
+    { Name = "Library Items", Type = "integer", Min = 10, Max = 500, Value = 100 },
+    -- Album art width and height asked from the server. 0 turns album art off.
+    { Name = "Art Size (px)", Type = "integer", Min = 0, Max = 1000, Value = 300 },
+    { Name = "Port", Type = "integer", Min = 1, Max = 65535, Value = 8095 },
+    { Name = "Debug", Type = "boolean", Value = false },
+  }
+end
+
+function GetControls(props)
+  local c = {}
+  local function add(name, def, pin)
+    def.Name, def.Count, def.UserPin, def.PinStyle = name, 1, pin ~= nil, pin
+    c[#c + 1] = def
+  end
+  local function text(name, pin) add(name, { ControlType = "Indicator", IndicatorType = "Text" }, pin) end
+  local function entry(name, pin) add(name, { ControlType = "Text" }, pin) end
+  local function led(name) add(name, { ControlType = "Indicator", IndicatorType = "Led" }, "Output") end
+  local function toggle(name) add(name, { ControlType = "Button", ButtonType = "Toggle" }, "Both") end
+  local function trigger(name, pin) add(name, { ControlType = "Button", ButtonType = "Trigger" }, pin) end
+
+  entry("Host", "Input")
+  entry("Token")
+  trigger("Reconnect", "Input")
+  add("Status", { ControlType = "Indicator", IndicatorType = "Status" }, "Output")
+  led("Online")
+  text("Server")
+  text("LastError", "Output")
+
+  entry("Player", "Both")
+  led("PlayerAvailable")
+
+  text("Title", "Output")
+  text("Artist", "Output")
+  text("Album", "Output")
+  text("State", "Output")
+  led("Playing")
+  trigger("AlbumArt")
+  text("ArtURL", "Output")
+  add("Position", { ControlType = "Knob", ControlUnit = "Integer", Min = 0, Max = 86400 }, "Output")
+  add("Duration", { ControlType = "Knob", ControlUnit = "Integer", Min = 0, Max = 86400 }, "Output")
+  text("PositionText", "Output")
+  add("Progress", { ControlType = "Knob", ControlUnit = "Percent", Min = 0, Max = 100 }, "Both")
+
+  for _, t in ipairs(TRANSPORT) do trigger(t.name, "Input") end
+  toggle("Shuffle")
+  entry("Repeat", "Both")
+  toggle("Power")
+  add("Volume", { ControlType = "Knob", ControlUnit = "Integer", Min = 0, Max = 100 }, "Both")
+  toggle("Mute")
+  trigger("VolumeUp", "Input")
+  trigger("VolumeDown", "Input")
+
+  entry("MediaType", "Both")
+  entry("Search", "Input")
+  toggle("FavouritesOnly")
+  trigger("Refresh", "Input")
+  entry("Items", "Both")
+  text("SelectedURI", "Output")
+  entry("PlayMode", "Both")
+  trigger("PlaySelected", "Input")
+  entry("PlayURI", "Input")
+
+  for i = 1, props["Presets"].Value do
+    entry("Preset" .. i .. "Name", "Both")
+    entry("Preset" .. i .. "URI", "Both")
+    trigger("Preset" .. i .. "Play", "Input")
+    trigger("Preset" .. i .. "Store")
+  end
+  return c
+end
+
+function GetControlLayout(props)
+  local layout, graphics = {}, {}
+  local W, ROW, LBL, ART = 470, 22, 100, 150
+  local y = 6
+  local presets = props["Presets"].Value
+
+  local function box(title, height)
+    graphics[#graphics + 1] = { Type = "GroupBox", Text = title, Fill = { 236, 232, 246 }, StrokeWidth = 1,
+      Position = { 4, y }, Size = { W, 26 + height } }
+    y = y + 24
+  end
+  local function label(text)
+    graphics[#graphics + 1] = { Type = "Text", Text = text, HTextAlign = "Right", FontSize = 11,
+      Position = { 10, y }, Size = { LBL - 14, ROW - 4 } }
+  end
+  local function ctl(name, pretty, x, w, style, legend, h)
+    layout[name] = { PrettyName = pretty, Position = { x, y }, Size = { w, h or ROW - 4 }, Style = style, Legend = legend }
+  end
+
+  box("Connection", 6 * ROW)
+  label("Server address"); ctl("Host", "Setup~Server Address", LBL, 200, "Text")
+  ctl("Reconnect", "Setup~Reconnect", LBL + 210, 80, "Button", "Reconnect"); y = y + ROW
+  label("Access token"); ctl("Token", "Setup~Access Token", LBL, 360, "Text"); y = y + ROW
+  label("Status"); ctl("Status", "Status", LBL, 360); y = y + ROW
+  label("Online"); ctl("Online", "Online", LBL, 18)
+  ctl("Server", "Info~Server", LBL + 24, 336); y = y + ROW
+  label("Player"); ctl("Player", "Setup~Player", LBL, 260, "ComboBox")
+  ctl("PlayerAvailable", "Player Available", LBL + 266, 18); y = y + ROW
+  label("Last error"); ctl("LastError", "Last Error", LBL, 360); y = y + ROW + 8
+
+  box("Now playing", ART + 3 * ROW + 4)
+  local top = y
+  ctl("AlbumArt", "Now Playing~Album Art", 12, ART, "Button", "", ART)
+  local x, w = 12 + ART + 8, W - ART - 28
+  for _, f in ipairs({ { "Title", 34 }, { "Artist", 24 }, { "Album", 24 }, { "State", 18 } }) do
+    layout[f[1]] = { PrettyName = "Now Playing~" .. f[1], Position = { x, y }, Size = { w, f[2] }, HTextAlign = "Left" }
+    y = y + f[2] + 4
+  end
+  ctl("Playing", "Now Playing~Playing", x, 18)
+  ctl("PositionText", "Now Playing~Position Text", x + 24, 120)
+  y = top + ART + 6
+  label("Progress"); ctl("Progress", "Now Playing~Progress", LBL, 360, "Fader"); y = y + ROW
+  label("Seconds"); ctl("Position", "Now Playing~Position", LBL, 60, "Text")
+  ctl("Duration", "Now Playing~Duration", LBL + 66, 60, "Text"); y = y + ROW
+  label("Art URL"); ctl("ArtURL", "Now Playing~Art URL", LBL, 360); y = y + ROW + 8
+
+  box("Control", 4 * ROW)
+  label("Transport")
+  for i, t in ipairs(TRANSPORT) do
+    ctl(t.name, "Transport~" .. t.name, LBL + (i - 1) * 60, 58, "Button", t.legend)
+  end
+  y = y + ROW
+  label("Queue"); ctl("Shuffle", "Transport~Shuffle", LBL, 70, "Button", "Shuffle")
+  graphics[#graphics + 1] = { Type = "Text", Text = "Repeat", HTextAlign = "Right", FontSize = 11,
+    Position = { LBL + 76, y }, Size = { 50, ROW - 4 } }
+  ctl("Repeat", "Transport~Repeat", LBL + 130, 80, "ComboBox")
+  ctl("Power", "Player~Power", LBL + 290, 70, "Button", "Power"); y = y + ROW
+  label("Volume"); ctl("Volume", "Player~Volume", LBL, 360, "Fader"); y = y + ROW
+  label("")
+  ctl("VolumeDown", "Player~Volume Down", LBL, 58, "Button", "Vol -")
+  ctl("VolumeUp", "Player~Volume Up", LBL + 60, 58, "Button", "Vol +")
+  ctl("Mute", "Player~Mute", LBL + 120, 58, "Button", "Mute"); y = y + ROW + 8
+
+  local LIST = 160
+  box("Library", 5 * ROW + LIST + 4)
+  label("Show"); ctl("MediaType", "Library~Media Type", LBL, 120, "ComboBox")
+  ctl("FavouritesOnly", "Library~Favourites Only", LBL + 126, 90, "Button", "Favourites")
+  ctl("Refresh", "Library~Refresh", LBL + 222, 70, "Button", "Refresh"); y = y + ROW
+  label("Search"); ctl("Search", "Library~Search", LBL, 360, "Text"); y = y + ROW
+  label("Items"); ctl("Items", "Library~Items", LBL, 360, "ListBox", nil, LIST); y = y + LIST + 4
+  label("Selected URI"); ctl("SelectedURI", "Library~Selected URI", LBL, 360); y = y + ROW
+  label("Play"); ctl("PlayMode", "Library~Play Mode", LBL, 130, "ComboBox")
+  ctl("PlaySelected", "Library~Play Selected", LBL + 136, 100, "Button", "Play Selected"); y = y + ROW
+  label("Play URI"); ctl("PlayURI", "Library~Play URI", LBL, 360, "Text"); y = y + ROW + 8
+
+  if presets > 0 then box("Presets (name, URI)", presets * ROW) end
+  for i = 1, presets do
+    local p, g = "Preset" .. i, "Preset " .. i .. "~"
+    label("Preset " .. i)
+    ctl(p .. "Name", g .. "Name", LBL, 130, "Text")
+    ctl(p .. "URI", g .. "URI", LBL + 134, 130, "Text")
+    ctl(p .. "Play", g .. "Play", LBL + 268, 44, "Button", "Play")
+    ctl(p .. "Store", g .. "Store Selected", LBL + 314, 46, "Button", "Store")
+    y = y + ROW
+  end
+  return layout, graphics
+end
+
+if Controls then
+  local rapidjson = require("rapidjson")
+
+  local PRESETS = Properties["Presets"].Value
+  local LIB_LIMIT = Properties["Library Items"].Value
+  local ART_SIZE = Properties["Art Size (px)"].Value
+  local PORT = Properties["Port"].Value
+  local DEBUG = Properties["Debug"].Value
+  local RECONNECT_S, PING_S, HOLD_S, VOLUME_S, ART_TIMEOUT_S = 5, 30, 2, 0.2, 10
+  local AUTH_SCHEMA, PROXY_ID_SCHEMA = 28, 31
+
+  local function dbg(...) if DEBUG then print("[MusicAssistant]", ...) end end
+  local function trim(s) return tostring(s or ""):match("^%s*(.-)%s*$") end
+  local function isTable(v) return type(v) == "table" and v ~= rapidjson.null end
+  local function str(v) return (type(v) == "string" or type(v) == "number") and tostring(v) or "" end
+  local function num(v) return type(v) == "number" and v or nil end
+  local function urlEncode(s)
+    return (tostring(s):gsub("[^%w%-%._~]", function(ch) return string.format("%%%02X", ch:byte()) end))
+  end
+  local function clock(seconds)
+    seconds = math.max(0, math.floor(seconds))
+    if seconds >= 3600 then
+      return string.format("%d:%02d:%02d", seconds // 3600, seconds % 3600 // 60, seconds % 60)
+    end
+    return string.format("%d:%02d", seconds // 60, seconds % 60)
+  end
+
+  -- The WebSocket is kept global so the garbage collector never collects it mid-session.
+  MassSocket = nil
+  local host, token = "", ""
+  local generation = 0            -- bumped on every (re)connect so stale callbacks are ignored
+  local open, ready = false, false -- socket open / signed in
+  local schema = 0
+  local nextId, pending = 0, {}   -- pending[message_id] = { cb, parts }
+  local players, queues = {}, {}
+  local labelToId, current = {}, nil -- player list labels, selected player_id
+  local selectProblem = nil
+  local posKey, posBase, posAt, posDuration, posPlaying = nil, 0, 0, 0, false
+  local held = {}                 -- held[control] = true while a local change awaits feedback
+  local volumeSent, volumeRunning = nil, false
+  local loaded = false            -- the player list has arrived
+  local artUrl, artGen = nil, 0
+  local uriByLabel, libGen = {}, 0
+  local reconnectTimer, pingTimer, tickTimer = Timer.New(), Timer.New(), Timer.New()
+  local holdTimer, volumeTimer = Timer.New(), Timer.New()
+
+  local show -- defined below
+
+  local function setStatus(code, text)
+    Controls.Status.Value = code
+    Controls.Status.String = text or ""
+    Controls.Online.Boolean = ready
+  end
+  local function setError(what, err)
+    Controls.LastError.String = err and (what .. ": " .. tostring(err)) or ""
+  end
+
+  local function choice(control, list, default)
+    local names = {}
+    for i, item in ipairs(list) do names[i] = item.name end
+    control.Choices = names
+    for _, item in ipairs(list) do if item.name == control.String then return item end end
+    control.String = default.name
+    return default
+  end
+
+  ---------------------------------------------------------------------------
+  -- Messages
+  ---------------------------------------------------------------------------
+  -- cb(result, err). Lists sent in several parts arrive as one list.
+  local function send(command, args, cb)
+    if not open then
+      if cb then cb(nil, "not connected") end
+      return
+    end
+    nextId = nextId + 1
+    local id = tostring(nextId)
+    pending[id] = { cb = cb }
+    dbg("send", id, command)
+    MassSocket:Write(rapidjson.encode({ message_id = id, command = command, args = args }))
+  end
+
+  local function handleResult(msg)
+    local id = tostring(msg.message_id)
+    local p = pending[id]
+    if not p then return end
+    if num(msg.error_code) then
+      pending[id] = nil
+      local detail = str(msg.details)
+      if p.cb then p.cb(nil, detail ~= "" and detail or ("error " .. msg.error_code)) end
+      return
+    end
+    local result = msg.result
+    if msg.partial == true or p.parts then
+      p.parts = p.parts or {}
+      if isTable(result) then for _, item in ipairs(result) do p.parts[#p.parts + 1] = item end end
+      if msg.partial == true then return end
+      result = p.parts
+    end
+    pending[id] = nil
+    if p.cb then p.cb(result) end
+  end
+
+  ---------------------------------------------------------------------------
+  -- Album art
+  ---------------------------------------------------------------------------
+  local function clearArt()
+    Controls.AlbumArt.Legend = ""
+  end
+
+  -- Sets the art from a list of URLs, trying the next one if a download fails.
+  local function loadArt(urls)
+    local url = urls[1]
+    if url == artUrl then return end
+    artUrl = url
+    artGen = artGen + 1
+    Controls.ArtURL.String = url or ""
+    if not url or ART_SIZE == 0 then clearArt(); return end
+    local gen, n = artGen, 0
+    local function try()
+      n = n + 1
+      local this = urls[n]
+      if not this then clearArt(); return end
+      local own = this:sub(1, #host + 8) == "http://" .. host .. ":"
+      HttpClient.Download({
+        Url = this,
+        Timeout = ART_TIMEOUT_S,
+        -- The token only ever goes to the Music Assistant server itself.
+        Headers = (own and token ~= "") and { ["Authorization"] = "Bearer " .. token } or {},
+        EventHandler = function(_, code, data)
+          if gen ~= artGen then return end
+          dbg("art", code, this)
+          if code == 200 and type(data) == "string" and #data > 0 then
+            Controls.ArtURL.String = this
+            Controls.AlbumArt.Legend = rapidjson.encode({ DrawChrome = false, IconData = Crypto.Base64Encode(data) })
+          else
+            try()
+          end
+        end,
+      })
+    end
+    try()
+  end
+
+  local function imageOf(item)
+    if isTable(item.image) then return item.image end
+    local media = item.media_item
+    if not isTable(media) then return nil end
+    if isTable(media.image) then return media.image end
+    local images = isTable(media.metadata) and media.metadata.images
+    if isTable(images) then
+      for _, img in ipairs(images) do if isTable(img) and img.type == "thumb" then return img end end
+      if isTable(images[1]) then return images[1] end
+    end
+  end
+
+  -- URLs to try for the art of what is playing, best first.
+  local function artUrls(item, media)
+    local urls = {}
+    local img = item and imageOf(item)
+    if img and type(img.path) == "string" and img.path ~= "" then
+      local base = "http://" .. host .. ":" .. PORT .. "/imageproxy"
+      if schema >= PROXY_ID_SCHEMA and type(img.proxy_id) == "string" and img.proxy_id ~= "" then
+        urls[#urls + 1] = base .. "/" .. urlEncode(img.proxy_id) .. "?size=" .. ART_SIZE
+      end
+      -- The server expects the path encoded twice.
+      urls[#urls + 1] = base .. "?path=" .. urlEncode(urlEncode(img.path)) .. "&provider="
+        .. urlEncode(str(img.provider)) .. "&size=" .. ART_SIZE
+      if img.remotely_accessible == true and img.path:find("^https?://") then urls[#urls + 1] = img.path end
+    end
+    local direct = media and media.image_url
+    if type(direct) == "string" and direct:find("^https?://") then urls[#urls + 1] = direct end
+    return urls
+  end
+
+  ---------------------------------------------------------------------------
+  -- Showing the state
+  ---------------------------------------------------------------------------
+  local function queueOf(p)
+    local source = p.active_source
+    return (type(source) == "string" and queues[source]) or queues[p.player_id]
+  end
+
+  local function showPosition()
+    local pos = posBase
+    if posPlaying then pos = pos + (os.time() - posAt) end
+    if posDuration > 0 then pos = math.min(pos, posDuration) end
+    Controls.Position.Value = pos
+    Controls.Duration.Value = posDuration
+    Controls.PositionText.String = posKey and (clock(pos) .. (posDuration > 0 and (" / " .. clock(posDuration)) or "")) or ""
+    if not held.Progress then Controls.Progress.Value = posDuration > 0 and (pos / posDuration * 100) or 0 end
+  end
+
+  local function showNothing()
+    for _, name in ipairs({ "Title", "Artist", "Album", "State" }) do Controls[name].String = "" end
+    for _, name in ipairs({ "Playing", "PlayerAvailable", "Shuffle", "Power", "Mute" }) do Controls[name].Boolean = false end
+    Controls.Repeat.String = REPEATS[1].name
+    posKey, posBase, posDuration, posPlaying = nil, 0, 0, false
+    showPosition()
+    loadArt({})
+  end
+
+  local function artistNames(media)
+    local t = {}
+    if isTable(media) and isTable(media.artists) then
+      for _, a in ipairs(media.artists) do if isTable(a) and str(a.name) ~= "" then t[#t + 1] = a.name end end
+    end
+    return table.concat(t, ", ")
+  end
+
+  local function first(...)
+    for i = 1, select("#", ...) do
+      local v = str((select(i, ...)))
+      if v ~= "" then return v end
+    end
+    return ""
+  end
+
+  function show()
+    local p = current and players[current]
+    if not (ready and loaded) then return end
+    if not p then
+      showNothing()
+      setStatus(selectProblem and 2 or 3, selectProblem or "Select a player")
+      return
+    end
+    local q = queueOf(p)
+    local media = isTable(p.current_media) and p.current_media or nil
+    local item = q and q.active ~= false and isTable(q.current_item) and q.current_item or nil
+    local track = item and isTable(item.media_item) and item.media_item or nil
+    local state = first(p.playback_state, p.state, q and q.state)
+
+    Controls.PlayerAvailable.Boolean = p.available == true
+    Controls.Title.String = first(media and media.title, track and track.name, item and item.name)
+    Controls.Artist.String = first(media and media.artist, artistNames(track))
+    Controls.Album.String = first(media and media.album, track and isTable(track.album) and track.album.name)
+    Controls.State.String = state:sub(1, 1):upper() .. state:sub(2)
+    Controls.Playing.Boolean = state == "playing"
+    if not held.Power then Controls.Power.Boolean = p.powered ~= false end
+    if not held.Mute then Controls.Mute.Boolean = p.volume_muted == true end
+    if not held.Volume and num(p.volume_level) then Controls.Volume.Value = p.volume_level end
+    if not held.Shuffle then Controls.Shuffle.Boolean = q ~= nil and q.shuffle_enabled == true end
+    if not held.Repeat then
+      local name = REPEATS[1].name
+      for _, r in ipairs(REPEATS) do if q and q.repeat_mode == r.mode then name = r.name end end
+      Controls.Repeat.String = name
+    end
+
+    -- The position only restarts from the server's figure when that figure is new.
+    local elapsed, stamp
+    if item then elapsed, stamp = num(q.elapsed_time), q.elapsed_time_last_updated
+    elseif media and num(media.elapsed_time) then elapsed, stamp = media.elapsed_time, media.elapsed_time_last_updated
+    else elapsed, stamp = num(p.elapsed_time), p.elapsed_time_last_updated end
+    local key = table.concat({ str(elapsed), str(stamp), state, Controls.Title.String }, "|")
+    if key ~= posKey then posKey, posBase, posAt = key, elapsed or 0, os.time() end
+    posDuration = num(media and media.duration) or num(item and item.duration) or 0
+    posPlaying = state == "playing"
+    showPosition()
+
+    loadArt(artUrls(item, media))
+    if p.available == true then setStatus(0, "") else setStatus(1, "Player unavailable") end
+  end
+
+  -- Fills the player list and works out which player is selected.
+  local function showPlayers()
+    local labels, used = {}, {}
+    labelToId = {}
+    local ids = {}
+    for id in pairs(players) do ids[#ids + 1] = id end
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+      local p = players[id]
+      if p.enabled ~= false then
+        local label = first(p.name, p.display_name, id)
+        if used[label] then label = label .. " [" .. id .. "]" end
+        used[label] = true
+        labelToId[label] = id
+        labels[#labels + 1] = label
+      end
+    end
+    table.sort(labels)
+    Controls.Player.Choices = labels
+    local wanted = Controls.Player.String
+    if wanted == "" and #labels == 1 then
+      wanted = labels[1]
+      Controls.Player.String = wanted
+    end
+    current = labelToId[wanted]
+    selectProblem = (wanted ~= "" and not current) and ('Player "' .. wanted .. '" not found') or nil
+    show()
+  end
+
+  ---------------------------------------------------------------------------
+  -- Library
+  ---------------------------------------------------------------------------
+  local function showSelected()
+    Controls.SelectedURI.String = uriByLabel[Controls.Items.String] or ""
+  end
+
+  local function loadLibrary()
+    libGen = libGen + 1
+    local gen = libGen
+    if not ready then return end
+    local kind = choice(Controls.MediaType, TYPES, TYPES[1])
+    local search = trim(Controls.Search.String)
+    send("music/" .. kind.path .. "/library_items", {
+      limit = LIB_LIMIT, offset = 0,
+      search = search ~= "" and search or nil,
+      favorite = Controls.FavouritesOnly.Boolean and true or nil,
+    }, function(result, err)
+      if gen ~= libGen then return end
+      setError(kind.name, err)
+      local labels = {}
+      uriByLabel = {}
+      for _, item in ipairs(isTable(result) and result or {}) do
+        if isTable(item) and str(item.uri) ~= "" then
+          local label = first(item.name, item.uri)
+          local by = kind.byArtist and artistNames(item) or ""
+          if by ~= "" then label = label .. " - " .. by end
+          local base, n = label, 1
+          while uriByLabel[label] do n = n + 1; label = base .. " (" .. n .. ")" end
+          uriByLabel[label] = item.uri
+          labels[#labels + 1] = label
+        end
+      end
+      Controls.Items.Choices = labels
+      if not uriByLabel[Controls.Items.String] then Controls.Items.String = "" end
+      showSelected()
+    end)
+  end
+
+  ---------------------------------------------------------------------------
+  -- Commands
+  ---------------------------------------------------------------------------
+  -- True if a command can be sent to the selected player. Otherwise shows why not.
+  local function canSend(what)
+    local problem = (not ready and "not connected") or (not (current and players[current]) and "no player selected")
+    if not problem then return true end
+    setError(what, problem)
+    show()
+    return false
+  end
+
+  -- Keeps server feedback off a control for a moment after it was changed here, so it
+  -- does not jump back before the server has caught up.
+  local function hold(name)
+    held[name] = true
+    holdTimer:Stop()
+    holdTimer:Start(HOLD_S)
+  end
+  holdTimer.EventHandler = function()
+    holdTimer:Stop()
+    held = {}
+    show()
+  end
+
+  local function done(what)
+    return function(_, err)
+      setError(what, err)
+      if err then held = {}; show() end
+    end
+  end
+
+  local function playerCmd(what, cmd, args)
+    if not canSend(what) then return false end
+    args = args or {}
+    args.player_id = current
+    send("players/cmd/" .. cmd, args, done(what))
+    return true
+  end
+
+  local function queueCmd(what, cmd, args)
+    if not canSend(what) then return false end
+    local q = queueOf(players[current])
+    args.queue_id = q and str(q.queue_id) ~= "" and q.queue_id or current
+    send("player_queues/" .. cmd, args, done(what))
+    return true
+  end
+
+  local function playMedia(what, uri, option)
+    uri = trim(uri)
+    if uri == "" then setError(what, "nothing to play"); return end
+    if not canSend(what) then return end
+    send("player_queues/play_media", { queue_id = current, media = uri, option = option }, done(what))
+  end
+
+  for _, t in ipairs(TRANSPORT) do
+    Controls[t.name].EventHandler = function() playerCmd(t.name, t.cmd) end
+  end
+  Controls.VolumeUp.EventHandler = function() playerCmd("Volume up", "volume_up") end
+  Controls.VolumeDown.EventHandler = function() playerCmd("Volume down", "volume_down") end
+
+  Controls.Power.EventHandler = function(c)
+    if playerCmd("Power", "power", { powered = c.Boolean }) then hold("Power") end
+  end
+  Controls.Mute.EventHandler = function(c)
+    if playerCmd("Mute", "volume_mute", { muted = c.Boolean }) then hold("Mute") end
+  end
+
+  -- A moving fader sends at most one level every VOLUME_S, and always the last one.
+  local function sendVolume()
+    local level = math.floor(Controls.Volume.Value + 0.5)
+    if level == volumeSent then volumeTimer:Stop(); volumeRunning = false; return end
+    volumeSent = level
+    if not playerCmd("Volume", "volume_set", { volume_level = level }) then volumeTimer:Stop(); volumeRunning = false end
+  end
+  volumeTimer.EventHandler = sendVolume
+  Controls.Volume.EventHandler = function()
+    if not canSend("Volume") then return end
+    hold("Volume")
+    if volumeRunning then return end
+    volumeSent, volumeRunning = nil, true
+    volumeTimer:Start(VOLUME_S)
+    sendVolume()
+  end
+
+  Controls.Shuffle.EventHandler = function(c)
+    if queueCmd("Shuffle", "shuffle", { shuffle_enabled = c.Boolean }) then hold("Shuffle") end
+  end
+  Controls.Repeat.EventHandler = function(c)
+    for _, r in ipairs(REPEATS) do
+      if r.name == c.String then
+        if queueCmd("Repeat", "repeat", { repeat_mode = r.mode }) then hold("Repeat") end
+        return
+      end
+    end
+    show()
+  end
+
+  Controls.Progress.EventHandler = function(c)
+    if posDuration <= 0 then setError("Seek", "nothing to seek in"); showPosition(); return end
+    local position = math.floor(c.Value / 100 * posDuration)
+    if not playerCmd("Seek", "seek", { position = position }) then return end
+    hold("Progress")
+    posBase, posAt = position, os.time()
+    showPosition()
+  end
+
+  Controls.Items.EventHandler = showSelected
+  Controls.MediaType.EventHandler = loadLibrary
+  Controls.Search.EventHandler = loadLibrary
+  Controls.FavouritesOnly.EventHandler = loadLibrary
+  Controls.Refresh.EventHandler = loadLibrary
+  Controls.PlayMode.EventHandler = function(c) choice(c, PLAY_MODES, PLAY_MODES[1]) end
+
+  Controls.PlaySelected.EventHandler = function()
+    playMedia("Play selected", Controls.SelectedURI.String, choice(Controls.PlayMode, PLAY_MODES, PLAY_MODES[1]).option)
+  end
+  Controls.PlayURI.EventHandler = function(c)
+    if trim(c.String) == "" then return end
+    playMedia("Play URI", c.String, choice(Controls.PlayMode, PLAY_MODES, PLAY_MODES[1]).option)
+  end
+
+  for i = 1, PRESETS do
+    local p = "Preset" .. i
+    -- A preset always starts its own music: it replaces the queue.
+    Controls[p .. "Play"].EventHandler = function()
+      playMedia("Preset " .. i, Controls[p .. "URI"].String, "replace")
+    end
+    Controls[p .. "Store"].EventHandler = function()
+      local uri = Controls.SelectedURI.String
+      if uri == "" then setError("Preset " .. i, "select a library item to store"); return end
+      Controls[p .. "URI"].String = uri
+      Controls[p .. "Name"].String = Controls.Items.String
+      setError()
+    end
+  end
+
+  Controls.Player.EventHandler = function()
+    held = {}
+    showPlayers()
+  end
+
+  ---------------------------------------------------------------------------
+  -- Events from the server
+  ---------------------------------------------------------------------------
+  local function handleEvent(msg)
+    local event, data, id = msg.event, msg.data, str(msg.object_id)
+    if event == "player_added" or event == "player_updated" then
+      if not (isTable(data) and str(data.player_id) ~= "") then return end
+      local old = players[data.player_id]
+      players[data.player_id] = data
+      if not old or old.name ~= data.name or old.enabled ~= data.enabled then showPlayers()
+      elseif data.player_id == current then show() end
+    elseif event == "player_removed" then
+      if players[id] then players[id] = nil; showPlayers() end
+    elseif event == "queue_added" or event == "queue_updated" then
+      if not (isTable(data) and str(data.queue_id) ~= "") then return end
+      queues[data.queue_id] = data
+      show()
+    elseif event == "queue_time_updated" then
+      local q = queues[id]
+      if q and num(data) then
+        q.elapsed_time, q.elapsed_time_last_updated = data, os.time()
+        show()
+      end
+    end
+  end
+
+  local function index(list, key)
+    local t = {}
+    for _, item in ipairs(isTable(list) and list or {}) do
+      if isTable(item) and str(item[key]) ~= "" then t[item[key]] = item end
+    end
+    return t
+  end
+
+  local function start()
+    ready = true
+    setStatus(5, "Reading players")
+    send("player_queues/all", nil, function(result) queues = index(result, "queue_id") end)
+    send("players/all", nil, function(result, err)
+      if err then setStatus(2, "Players unavailable: " .. err); return end
+      players = index(result, "player_id")
+      loaded = true
+      showPlayers()
+    end)
+    loadLibrary()
+  end
+
+  local function handleServerInfo(info)
+    schema = num(info.schema_version) or 0
+    Controls.Server.String = "Music Assistant " .. str(info.server_version) .. " (API " .. schema .. ")"
+    if token ~= "" then
+      setStatus(5, "Signing in")
+      send("auth", { token = token }, function(result, err)
+        if err or not result then
+          setStatus(2, "Access token not accepted" .. (err and (": " .. err) or ""))
+        else
+          start()
+        end
+      end)
+    elseif schema >= AUTH_SCHEMA then
+      setStatus(2, "Enter an access token (create one in Music Assistant's settings)")
+    else
+      start()
+    end
+  end
+
+  ---------------------------------------------------------------------------
+  -- Connection
+  ---------------------------------------------------------------------------
+  local function dropConnection()
+    generation = generation + 1
+    open, ready, loaded = false, false, false
+    volumeRunning = false
+    pending = {}
+    pingTimer:Stop(); holdTimer:Stop(); volumeTimer:Stop()
+    held = {}
+    local s = MassSocket
+    MassSocket = nil
+    if s then pcall(function() s:Close() end) end
+  end
+
+  local function lost(text)
+    dropConnection()
+    players, queues, current = {}, {}, nil
+    showNothing()
+    setStatus(4, text)
+    reconnectTimer:Stop()
+    reconnectTimer:Start(RECONNECT_S)
+  end
+
+  function Connect()
+    reconnectTimer:Stop()
+    dropConnection()
+    players, queues, current, selectProblem, schema = {}, {}, nil, nil, 0
+    artUrl = false -- so the art is cleared and fetched again
+    showNothing()
+    Controls.Server.String = ""
+    setError()
+    choice(Controls.MediaType, TYPES, TYPES[1])
+    choice(Controls.PlayMode, PLAY_MODES, PLAY_MODES[1])
+    choice(Controls.Repeat, REPEATS, REPEATS[1])
+    host, token = trim(Controls.Host.String), trim(Controls.Token.String)
+    if host == "" then
+      setStatus(3, "Enter the Music Assistant server address")
+      return
+    end
+    setStatus(5, "Connecting to " .. host)
+    local gen = generation
+    local s = WebSocket.New()
+    MassSocket = s
+    s.Connected = function()
+      if gen ~= generation then return end
+      open = true
+      pingTimer:Start(PING_S)
+    end
+    s.Data = function(_, data)
+      if gen ~= generation then return end
+      local ok, msg = pcall(rapidjson.decode, data)
+      if not ok or not isTable(msg) then return end
+      if msg.event ~= nil then
+        if ready then handleEvent(msg) end
+      elseif msg.message_id ~= nil then
+        handleResult(msg)
+      elseif msg.server_version ~= nil or msg.schema_version ~= nil then
+        handleServerInfo(msg)
+      end
+    end
+    s.Error = function(_, err)
+      if gen == generation then lost("Connection error: " .. tostring(err)) end
+    end
+    s.Closed = function()
+      if gen == generation then lost("Disconnected") end
+    end
+    s:Connect("ws", host, "/ws", PORT)
+  end
+
+  reconnectTimer.EventHandler = function()
+    reconnectTimer:Stop()
+    Connect()
+  end
+  pingTimer.EventHandler = function()
+    local s = MassSocket
+    if s and open then pcall(function() s:Ping() end) end
+  end
+  tickTimer.EventHandler = function()
+    if ready and posPlaying then showPosition() end
+  end
+
+  Controls.Host.EventHandler = function() Connect() end
+  Controls.Token.EventHandler = function() Connect() end
+  Controls.Reconnect.EventHandler = function() Connect() end
+
+  tickTimer:Start(1)
+  Connect()
+end
