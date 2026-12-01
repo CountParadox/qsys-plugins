@@ -9,6 +9,7 @@ Q-SYS plugins and scripts that move building control (Shelly relays and switches
 | `plugins/APC-Rack-PDU.qplug` | APC switched Rack PDU (`rpdu2g` firmware, written for the AP7920B): outlet on/off and reboot, outlet names, load in amps |
 | `plugins/Atios-SmartCore-DALI.qplug` | Atios SmartCore: DALI group on/off, level, raise/lower, scenes, colour temperature (DT8), broadcast, built-in inputs 1-12, bus-scan detection |
 | `plugins/Zigbee2MQTT-Blinds.qplug` | Zigbee2MQTT blinds, directly over MQTT: open/stop/close, position, feedback, discovery, all-blinds control |
+| `plugins/Music-Assistant.qplug` | [Music Assistant](https://music-assistant.io) player: now playing with album art, play/pause/stop/next/previous, seek, shuffle, repeat, volume, and starting playlists, radio, albums, artists and tracks from the library or from presets |
 | `examples/meeting-room.lua` | Room logic linking a Shelly wall switch to a DALI group (press = toggle, hold = dim, double = scene) |
 | `shelly-scripts/qsys-dali-fallback.js` | Runs on the Shelly: if Q-SYS stops sending heartbeats, the switch controls DALI on the SmartCore directly |
 | `docs/meeting-room-pilot.md` | Pilot setup for the actual room, using the Lunatone plugin |
@@ -121,7 +122,27 @@ Enter the broker details on the plugin's Setup page, turn on **Enable**, then pi
 - For position feedback straight after connecting, turn on `retain` for each blind in Zigbee2MQTT. For per-blind online status, turn on availability.
 - Version 1.0.0 has only been tested offline. It has not yet been tested in Designer, on a Core or with a live broker.
 
+### Music Assistant properties
+| Property | Use |
+|---|---|
+| Presets | Preset rows (0-16). Each has a name, a media URI and a **Play** button that replaces the queue with it. **Store** copies the item selected in the library list into the preset |
+| Library Items | Most items listed at once (default 100). Use **Search** to narrow the list |
+| Art Size (px) | Album art size asked from the server (default 300). 0 turns art off; the **Art URL** text is still filled in |
+| Port | Server port (8095) |
+
+One plugin block controls one player. Add a block per player or zone.
+
+Setup: enter the server address, then an **access token**. Music Assistant 2.7 and newer need one: create a long-lived token in the Music Assistant web interface (in the settings, under your user profile) and paste it in. Older servers work without one. Then pick the **Player**. The token is saved in the design file, so treat the design as you would a password.
+
+- **Now playing:** title, artist, album, state, position and duration (as text, in seconds and as a 0-100 % **Progress** fader that seeks when moved), and the album art on the **Album Art** button. Copy that button to a UCI to show the art there.
+- **Control:** Play, Pause, Play/Pause, Stop, Next, Previous, Shuffle, Repeat (Off / One / All), Power, Volume (0-100), Mute, Volume up/down.
+- **Library:** choose Playlists, Radio, Albums, Artists, Tracks, Podcasts or Audiobooks, optionally search or show favourites only, select an item and press **Play Selected**. **Play Mode** chooses between replacing the queue, playing now, playing next and adding to the queue.
+- **Play URI:** a text pin that plays whatever media URI it is given (e.g. `library://playlist/3`), for scripts and schedules. The URI of the selected library item is shown in **Selected URI**.
+
+Nothing is sent to the server from saved control states when the design starts, and commands are not held while the server is unreachable.
+
 ## Status and limits
+- Music Assistant plugin 0.1.0 has been tested offline only, against a simulated server whose messages follow the [Music Assistant client and models](https://github.com/music-assistant) source. It has **not** been run against a real server, in Designer or on a Core. To check on the first real run: that the access token is accepted, and that the album art appears (the image proxy is sent the token, but whether it needs it has not been confirmed). The library list shows library items only; it does not search streaming providers.
 - Shelly plugin 0.2.0 and DALI plugin 0.3.0 have been run against the real devices from a PC (`tests/live/bridge.py`, below): SmartCore scan (23 fittings, groups 2-5), group 4 level and readback, Presence Gen4 zone and illuminance, Shelly 1 Gen3 status. Not yet run on the Core.
 - APC plugin 0.1.0 has only been tested offline against simulated replies based on the AP89xx manual. It has **not** logged in to the real AP7920B (AOS 7.1.2, rpdu2g 7.1.3) or run on a Core. The PDU offers only an `ssh-rsa` host key, with `aes-ctr` and `hmac-sha2-256`; check that the Core's SSH client accepts that.
 - DT7 relays and DT8 colour are implemented to IEC 62386-208/-209 and tested against a simulated bus only: every fitting on site is DT6. Test them on real gear before relying on them.

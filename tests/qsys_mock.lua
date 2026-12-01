@@ -95,6 +95,20 @@ function Q.httpReply(urlPattern, code, body)
   error("no pending http request matching " .. urlPattern)
 end
 
+-- Crypto --------------------------------------------------------------------
+Crypto = {}
+function Crypto.Base64Encode(data)
+  local abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+  local out = {}
+  for i = 1, #data, 3 do
+    local a, b, c = data:byte(i, i + 2)
+    local n = a * 65536 + (b or 0) * 256 + (c or 0)
+    local i1, i2, i3, i4 = n // 262144 + 1, n // 4096 % 64 + 1, n // 64 % 64 + 1, n % 64 + 1
+    out[#out + 1] = abc:sub(i1, i1) .. abc:sub(i2, i2) .. (b and abc:sub(i3, i3) or "=") .. (c and abc:sub(i4, i4) or "=")
+  end
+  return table.concat(out)
+end
+
 -- WebSocket -----------------------------------------------------------------
 WebSocket = {}
 function WebSocket.New()
