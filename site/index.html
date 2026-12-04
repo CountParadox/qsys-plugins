@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Q-SYS Building Control Plugins</title>
+<meta name="description" content="Q-SYS plugins for building control: Shelly relays and sensors, DALI lighting (Lunatone, Atios SmartCore), APC rack PDUs, Daikin ducted AC and Zigbee2MQTT blinds.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <p class="eyebrow">Q-SYS Designer plugins</p>
+    <h1>Building control, run from the Q-SYS Core</h1>
+    <p class="lede">Plugins and scripts that move lighting, switching, power, climate and blinds off Home Assistant and onto the Core, so touch panels, room logic and building systems share one control layer.</p>
+    <div class="hero-actions">
+      <a class="btn btn-primary" href="qsys-plugins.zip" download>Download all plugins (.zip)</a>
+      <a class="btn btn-ghost" href="https://github.com/CountParadox/qsys-plugins">View on GitHub</a>
+    </div>
+    <ul class="facts">
+      <li><strong>6</strong> plugins</li>
+      <li>Designer <strong>9.8+</strong></li>
+      <li>Developed on <strong>10.5</strong> / Core 510i</li>
+      <li>Offline test suite included</li>
+    </ul>
+  </div>
+</header>
+
+<nav class="toc">
+  <div class="wrap">
+    <a href="#plugins">Plugins</a>
+    <a href="#extras">Scripts &amp; guides</a>
+    <a href="#how">How it works</a>
+    <a href="#install">Install</a>
+    <a href="#status">Test status</a>
+  </div>
+</nav>
+
+<main>
+
+<section id="plugins" class="wrap">
+  <h2>Plugins</h2>
+  <p class="section-lede">Each download is a single <code>.qplug</code> file. Badges show how far each one has been tested; see <a href="#status">Test status</a> for detail.</p>
+
+  <div class="grid">
+
+    <!-- Shelly -->
+    <article class="card">
+      <div class="card-head">
+        <span class="tag">Switching &amp; sensors</span>
+        <h3>Shelly Gen2+ Device</h3>
+        <p class="meta"><span class="ver">v0.2.0</span> <span class="badge badge-live">Tested on hardware</span></p>
+      </div>
+      <p>Shelly Gen2, Gen3, Gen4 and Pro devices over the local RPC WebSocket, with HTTP fallback.</p>
+      <ul class="caps">
+        <li>Relay switches with optional power (W) and energy (kWh)</li>
+        <li>Inputs with push, double, triple, long and hold events</li>
+        <li>Dimmer channels and covers (e.g. a 2PM in cover mode)</li>
+        <li>Presence Gen4: occupancy, people count and illuminance per zone</li>
+        <li>Instant push updates; full re-read every 10 s; auto-reconnect</li>
+      </ul>
+      <p class="note">Shelly authentication must be off; keep devices on a controlled VLAN.</p>
+      <div class="card-actions">
+        <a class="btn btn-primary" href="plugins/Shelly-Gen2.qplug" download>Download .qplug</a>
+        <a class="link" href="https://github.com/CountParadox/qsys-plugins/blob/main/plugins/Shelly-Gen2.qplug">Source</a>
+      </div>
+    </article>
+
+    <!-- Lunatone -->
+    <article class="card">
+      <div class="card-head">
+        <span class="tag">DALI lighting</span>
+        <h3>Lunatone DALI-2 IoT Gateway</h3>
+        <p class="meta"><span class="ver">v0.3.0</span> <span class="badge badge-live">Tested on hardware</span></p>
+      </div>
+      <p>Lunatone DALI-2 IoT gateways, or anything speaking its WebSocket protocol (such as the Atios SmartCore).</p>
+      <ul class="caps">
+        <li>Rows address a group (<code>G0</code>–<code>G15</code>), single fitting (<code>A0</code>–<code>A63</code>) or broadcast</li>
+        <li>DT6 LED: on/off, level, raise/lower, scenes</li>
+        <li>DT7 relays and DT8 colour: tunable white (Kelvin) and RGBW</li>
+        <li>Bus scan on connect reads groups, device types and colour features</li>
+        <li>Lamp/gear failure and missing-fitting fault reporting per row</li>
+      </ul>
+      <p class="note">Don't run this and the Atios plugin against the same SmartCore.</p>
+      <div class="card-actions">
+        <a class="btn btn-primary" href="plugins/Lunatone-DALI2-IoT.qplug" download>Download .qplug</a>
+        <a class="link" href="https://github.com/CountParadox/qsys-plugins/blob/main/plugins/Lunatone-DALI2-IoT.qplug">Source</a>
+      </div>
+    </article>
+
+    <!-- Atios -->
+    <article class="card">
+      <div class="card-head">
+        <span class="tag">DALI lighting</span>
+        <h3>Atios SmartCore DALI</h3>
+        <p class="meta"><span class="ver">v0.2.0</span> <span class="badge badge-offline">Offline tests only</span></p>
+      </div>
+      <p>Native control of an Atios SmartCore using the same interface as Atios's own Home Assistant integration.</p>
+      <ul class="caps">
+        <li>DALI groups: on/off, level, raise/lower, scenes, broadcast</li>
+        <li>DT8 colour temperature per group</li>
+        <li>Live feedback from the bus monitor, including other masters</li>
+        <li>Group, fitting and scene names read from the SmartCore</li>
+        <li>Built-in inputs 1–12 and bus-scan detection</li>
+      </ul>
+      <p class="note">Needs DALI IP Interface on, no web password, and Q-SYS as the only DALI IP client. Avoid firmware 3.2.2.</p>
+      <div class="card-actions">
+        <a class="btn btn-primary" href="plugins/Atios-SmartCore-DALI.qplug" download>Download .qplug</a>
+        <a class="link" href="https://github.com/CountParadox/qsys-plugins/blob/main/plugins/Atios-SmartCore-DALI.qplug">Source</a>
+      </div>
+    </article>
+
+    <!-- APC -->
+    <article class="card">
+      <div class="card-head">
+        <span class="tag">Power</span>
+        <h3>APC Switched Rack PDU</h3>
+        <p class="meta"><span class="ver">v0.1.0</span> <span class="badge badge-offline">Offline tests only</span></p>
+      </div>
+      <p>APC switched Rack PDUs on <code>rpdu2g</code> firmware over SSH, written for the AP7920B.</p>
+      <ul class="caps">
+        <li>Outlet on, off and reboot (using the PDU's own reboot delay)</li>
+        <li>Outlet names and phase load in amps</li>
+        <li>Per-outlet lockout: choose which outlets Q-SYS may switch</li>
+        <li>Nothing switched at startup or reconnect; state read back after every command</li>
+      </ul>
+      <p class="note">Lock any outlet feeding the Core or its network switch.</p>
+      <div class="card-actions">
+        <a class="btn btn-primary" href="plugins/APC-Rack-PDU.qplug" download>Download .qplug</a>
+        <a class="link" href="https://github.com/CountParadox/qsys-plugins/blob/main/plugins/APC-Rack-PDU.qplug">Source</a>
+      </div>
+    </article>
+
+    <!-- Daikin -->
+    <article class="card">
+      <div class="card-head">
+        <span class="tag">Climate</span>
+        <h3>Daikin Ducted AC (AirBase)</h3>
+        <p class="meta"><span class="ver">v0.1.2</span> <span class="badge badge-live">Tested on hardware</span></p>
+      </div>
+      <p>Daikin ducted air conditioning through the AirBase / SkyFi Wi-Fi adapter (BRP15B61).</p>
+      <ul class="caps">
+        <li>Power, mode (Cool, Heat, Auto, Dry, Fan) and fan speed</li>
+        <li>Set temperature, limited to the unit's range</li>
+        <li>Up to 8 zones with names from the adapter</li>
+        <li>Room temperature and fault reporting</li>
+        <li>"Keep one zone open" safeguard, on by default</li>
+      </ul>
+      <p class="note">Emulate mode controls the real AC. Changes made at the wall controller appear at the next poll.</p>
+      <div class="card-actions">
+        <a class="btn btn-primary" href="plugins/Daikin-AirBase.qplug" download>Download .qplug</a>
+        <a class="link" href="https://github.com/CountParadox/qsys-plugins/blob/main/plugins/Daikin-AirBase.qplug">Source</a>
+      </div>
+    </article>
+
+    <!-- Blinds -->
+    <article class="card">
+      <div class="card-head">
+        <span class="tag">Blinds</span>
+        <h3>Zigbee2MQTT Blinds</h3>
+        <p class="meta"><span class="ver">v1.0.0</span> <span class="badge badge-offline">Offline tests only</span></p>
+      </div>
+      <p>Zigbee blinds through Zigbee2MQTT, talking MQTT directly from the Core with a built-in MQTT 3.1.1 client.</p>
+      <ul class="caps">
+        <li>Open, stop, close and position for up to 32 blinds</li>
+        <li>Position feedback and per-blind availability</li>
+        <li>Device discovery: pick each blind by friendly name</li>
+        <li>All-blinds control and debug printing of MQTT traffic</li>
+      </ul>
+      <p class="note">No TLS: use a dedicated broker account on a trusted network. Enable can move real blinds in Emulate mode.</p>
+      <div class="card-actions">
+        <a class="btn btn-primary" href="plugins/Zigbee2MQTT-Blinds.qplug" download>Download .qplug</a>
+        <a class="link" href="https://github.com/CountParadox/qsys-plugins/blob/main/plugins/Zigbee2MQTT-Blinds.qplug">Source</a>
+      </div>
+    </article>
+
+  </div>
+</section>
+
+<section id="extras" class="wrap">
+  <h2>Scripts &amp; guides</h2>
+  <div class="list">
+    <div class="row">
+      <div>
+        <h4>Meeting room logic <code>meeting-room.lua</code></h4>
+        <p>Control Script linking a Shelly wall switch to a DALI group: press toggles, hold dims, double-press recalls a scene.</p>
+      </div>
+      <a class="btn btn-small" href="examples/meeting-room.lua" download>Download</a>
+    </div>
+    <div class="row">
+      <div>
+        <h4>Shelly DALI fallback <code>qsys-dali-fallback.js</code></h4>
+        <p>Runs on the Shelly itself. If Q-SYS stops sending heartbeats, the wall switch controls DALI on the SmartCore directly, so the lights still work when the Core is down.</p>
+      </div>
+      <a class="btn btn-small" href="shelly-scripts/qsys-dali-fallback.js" download>Download</a>
+    </div>
+    <div class="row">
+      <div>
+        <h4>Meeting room pilot (Lunatone)</h4>
+        <p>Step-by-step pilot setup for a real room using the Lunatone plugin.</p>
+      </div>
+      <a class="btn btn-small" href="https://github.com/CountParadox/qsys-plugins/blob/main/docs/meeting-room-pilot.md">Read</a>
+    </div>
+    <div class="row">
+      <div>
+        <h4>Meeting room pilot (Atios SmartCore)</h4>
+        <p>Pilot setup with the Atios plugin, including UCI layout and the Shelly fallback.</p>
+      </div>
+      <a class="btn btn-small" href="https://github.com/CountParadox/qsys-plugins/blob/main/docs/smartcore-pilot.md">Read</a>
+    </div>
+  </div>
+</section>
+
+<section id="how" class="wrap">
+  <h2>How it works</h2>
+<pre class="diagram">Wall switch ─► Shelly input (Detached) ══ WebSocket ws://shelly/rpc ══╗
+                                                                     ║
+UCI touch panels ◄──────────────────────────────────────────►  Q-SYS Core (logic)
+                                                                     ║
+DALI fittings ◄── DALI bus ◄── Atios SmartCore ◄═ ws://sc/ + HTTP ═══╝</pre>
+  <div class="cols">
+    <div>
+      <h4>Event-driven where possible</h4>
+      <p>Shelly and DALI plugins hold a WebSocket open and react to pushed events immediately, with periodic re-reads to stay in sync and automatic reconnects.</p>
+    </div>
+    <div>
+      <h4>Safe by default</h4>
+      <p>Nothing is switched at startup or reconnect, commands aren't queued while offline, and state is read back after each command so the panel shows what really happened.</p>
+    </div>
+    <div>
+      <h4>Status you can trust</h4>
+      <p>Every plugin has Online and Status indicators. Green is live, amber means degraded (with the reason), red means the device isn't answering.</p>
+    </div>
+  </div>
+</section>
+
+<section id="install" class="wrap">
+  <h2>Install</h2>
+  <ol class="steps">
+    <li>Download the <code>.qplug</code> files you need, or the <a href="qsys-plugins.zip" download>full bundle</a>.</li>
+    <li>Copy them to <code>Documents\QSC\Q-Sys Designer\Plugins</code>.</li>
+    <li>Restart Q-SYS Designer. The plugins appear under <strong>Plugins</strong> in the Schematic Library.</li>
+    <li>Drop a plugin into your design, set its properties, enter the device's IP address and deploy.</li>
+  </ol>
+  <p class="note">Requires Q-SYS Designer 9.8 or newer (for Lua WebSocket support). Give every device a DHCP reservation, since the plugins connect by IP. Full property reference is in the <a href="https://github.com/CountParadox/qsys-plugins#readme">README</a>.</p>
+</section>
+
+<section id="status" class="wrap">
+  <h2>Test status</h2>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Plugin</th><th>Version</th><th>Tested against</th></tr></thead>
+    <tbody>
+      <tr><td>Shelly Gen2+ Device</td><td>0.2.0</td><td>Real devices from a PC via the live bridge (Presence Gen4, Shelly 1 Gen3). Not yet on a Core.</td></tr>
+      <tr><td>Lunatone DALI-2 IoT</td><td>0.3.0</td><td>Real SmartCore via the live bridge: 23 D4i fittings, groups, level read-back. DT7/DT8 on a simulated bus only.</td></tr>
+      <tr><td>Daikin Ducted AC</td><td>0.1.2</td><td>Real BRP15B61 (8 zones) via the live bridge: reading, set temperature and zones. Power/mode/fan offline only.</td></tr>
+      <tr><td>Atios SmartCore DALI</td><td>0.2.0</td><td>Mock Q-SYS runtime and simulated SmartCore.</td></tr>
+      <tr><td>APC Switched Rack PDU</td><td>0.1.0</td><td>Simulated replies based on the APC manual. Not yet logged in to a real PDU.</td></tr>
+      <tr><td>Zigbee2MQTT Blinds</td><td>1.0.0</td><td>Offline tests only; not yet in Designer or with a live broker.</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="note">Run the offline suite with <code>./tests/run.sh</code> (Lua 5.3 and Node). <code>tests/live/</code> has bridges for testing plugins against real devices from a PC, without a Core.</p>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p><a href="https://github.com/CountParadox/qsys-plugins">CountParadox/qsys-plugins</a> on GitHub. Q-SYS is a trademark of QSC, LLC; this project is not affiliated with QSC or any device manufacturer.</p>
+  </div>
+</footer>
+
+</body>
+</html>
