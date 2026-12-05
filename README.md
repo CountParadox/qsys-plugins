@@ -2,6 +2,8 @@
 
 Q-SYS plugins and scripts that move building control (Shelly relays and switches, DALI lighting) off Home Assistant and onto the Q-SYS Core.
 
+**Website and downloads:** https://countparadox.github.io/qsys-plugins/ (source in `site/`, deployed by `.github/workflows/pages.yml` on every push to `main`).
+
 | Path | What it is |
 |---|---|
 | `plugins/Shelly-Gen2.qplug` | Shelly Gen2/Gen3/Gen4/Pro device: switches, inputs (push, double, triple, long, hold), dimmer channels, covers, power and energy, Presence Gen4 occupancy and illuminance |
