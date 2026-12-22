@@ -12,6 +12,7 @@ Q-SYS plugins and scripts that move building control (Shelly relays and switches
 | `plugins/Atios-SmartCore-DALI.qplug` | Atios SmartCore: DALI group on/off, level, raise/lower, scenes, colour temperature (DT8), broadcast, built-in inputs 1-12, bus-scan detection |
 | `plugins/Daikin-AirBase.qplug` | Daikin ducted AC through the AirBase / SkyFi Wi-Fi adapter (BRP15B61): power, mode, set temperature, fan, zones, room temperature, faults |
 | `plugins/Zigbee2MQTT-Blinds.qplug` | Zigbee2MQTT blinds, directly over MQTT: open/stop/close, position, feedback, discovery, all-blinds control |
+| `plugins/Shure-MXA310-UC-Mute.qplug` | Shure MXA310 / MXA320 table array mic: mute status, and the mute button and LED colour kept in step with a UC engine's mute |
 | `examples/meeting-room.lua` | Room logic linking a Shelly wall switch to a DALI group (press = toggle, hold = dim, double = scene) |
 | `shelly-scripts/qsys-dali-fallback.js` | Runs on the Shelly: if Q-SYS stops sending heartbeats, the switch controls DALI on the SmartCore directly |
 | `docs/meeting-room-pilot.md` | Pilot setup for the actual room, using the Lunatone plugin |
@@ -114,6 +115,33 @@ Enter the adapter's IP address on the plugin. There is no login, so keep the ada
 - Only use a temperature while its **Valid** LED is on: without a reading, the value keeps its last number (or 0).
 - **Fault** lights for any non-zero error value from the adapter, and **Fault Detail** shows that value. Individual zone temperatures aren't supported, but are left unchanged when zones are switched.
 
+### Shure MXA310 / MXA320 UC Mute
+Connects to the mic's command strings on TCP port 2202. It does not talk to the UC engine: wire it to the block that does.
+
+| Pin | Use |
+|---|---|
+| **UC~Muted (In)** | The UC engine's mute state. Drives the LED (and, in Local mode, the mic's own mute) |
+| **UC~Mute Toggle (Out)** | Pulses once per mute-button press. Wire to a UC mute *toggle* trigger |
+| **UC~Mute Request (Out)** | Set to the mute state the press asks for. Wire to a UC mute *set* control instead of the toggle. It copies UC Muted whenever that changes, so every press is a change |
+| **Mic~Muted** | The mic's own audio mute (`DEVICE_AUDIO_MUTE`) |
+| **Mic~Button Pressed** | Lit while the mute button is held (Logic mode) |
+| **Mic~LED Shows Muted** | The LED ring's state as the mic reports it |
+
+| Property | Use |
+|---|---|
+| Model | MXA310 or MXA320 (label only; both use the same commands) |
+| Button Mode | **Logic** (default): the button only reports presses and never mutes the mic; the LED shows the UC mute state. **Local**: the button mutes the mic itself; the plugin passes that to the UC engine, and makes the mic follow UC mute changes made elsewhere |
+| Lighting Style | Must match the mic's Light Ring *Lighting Style*. Ring uses `DEV_LED_IN_STATE`, Segments uses `CHAN_LED_IN_STATE` 1-4. It can't be set by command, so set it in the mic's web app or Shure Designer |
+| Mic Audio Follows UC | Logic mode: also mute the mic's audio while the UC engine is muted |
+| Invert LED In | Logic mode: flip this if the ring shows the unmuted colour while the UC engine is muted |
+| Button Reports | Momentary (default): `MUTE_BUTTON_STATUS` goes ON on press and OFF on release. Latching: each change is one press |
+| Configure Mic | On connect, sends the button mode, colours, LED states and brightness from the plugin to the mic. Turn it off to keep the mic's own settings |
+
+- LED controls: muted and unmuted colour (red, green, blue, pink, purple, yellow, orange, white, plus gold, yellow-green, turquoise, powder blue, cyan, sky blue, light purple, violet and orchid on firmware 3.0+), solid / flashing / off for each state, brightness 0-5 (0 = off; firmware before 3.0 only has 0-2), and Flash to find the mic (it stops after 30 s).
+- In Logic mode, the LED-in commands only work while the mic's mute control is *Logic Out* (or *Disabled*). With Configure Mic on, the plugin sets that. Status goes amber if the mic reports a different mute control mode.
+- The mic pushes every change, so the plugin only sends a keep-alive every 10 s, and reconnects if the mic has been silent for 25 s.
+- Local mode: if the UC engine doesn't follow a press (it's offline, or not wired), the mic stays muted and its LED shows that, even though the UC engine isn't muted.
+
 ### Device types
 | DALI device type | Support |
 |---|---|
@@ -145,6 +173,7 @@ Enter the broker details on the plugin's Setup page, turn on **Enable**, then pi
 - Daikin plugin 0.1.2: tested from a PC against a real BRP15B61 (firmware 1.3.0, 8 zones) with the live bridge. Reading, changing the set temperature, and opening and closing a zone all work, and the unit's other settings and zone names were unchanged. One of the five writes got no reply and wasn't applied; the cause is unknown, and the same command worked when sent again. The plugin shows this in **Last Error** and doesn't retry, so check the read-back state after a command that matters. These tests used 0.1.1; 0.1.2 only raises the request timeout from 5 s to 10 s, after one reply took 3.2 s. Power, mode and fan commands have only been tested offline (they use the same request as the set temperature), and the fault display has not seen a real fault. The format follows [pydaikin](https://github.com/fredrike/pydaikin), the library Home Assistant's Daikin integration uses. Not yet run in Designer or on a Core. **On the first Core run, check that switching a zone leaves the zone names unchanged:** they must be sent exactly as received, and pydaikin's developers found that re-encoding them can rename every zone.
 - DT7 relays and DT8 colour are implemented to IEC 62386-208/-209 and tested against a simulated bus only: every fitting on site is DT6. Test them on real gear before relying on them.
 - Atios SmartCore plugin 0.2.0 has been tested offline only, against a mock Q-SYS runtime and a fake SmartCore. The first run on the Core is the meeting-room pilot.
+- Shure MXA plugin 0.1.0 has only been tested offline, against the MXA310 command strings (version 3.2). It has not yet run on a real mic, in Designer or on a Core. Shure's MXA320 command strings weren't available to check; it is assumed to use the same commands. On the first run, check that a button press gives one press (Button Reports), and that the ring shows the muted colour while the UC engine is muted (Invert LED In).
 - **Not yet supported:** Shelly authentication, RGBW colour mode on Shelly devices, Pro 3EM / Pro EM-50 meters, DALI zones, and (Atios plugin only) single-address rows and named DALI-2 push-button events
 
 ## Tests
