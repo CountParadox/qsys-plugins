@@ -133,6 +133,31 @@ function Q.sshRecv(data, s)
   s.Data(s)
 end
 
+-- TcpSocket -----------------------------------------------------------------
+TcpSocket = { Events = { Connected = "Connected", Reconnect = "Reconnect", Data = "Data",
+  Closed = "Closed", Error = "Error", Timeout = "Timeout" } }
+Q.tcpSockets = {}
+function TcpSocket.New()
+  local s = { sent = {}, buffer = "", BufferLength = 0 }
+  function s:Connect(host, port) self.host, self.port = host, port end
+  function s:Write(data) self.sent[#self.sent + 1] = data end
+  function s:Read(n)
+    local d = self.buffer:sub(1, n)
+    self.buffer = self.buffer:sub(n + 1); self.BufferLength = #self.buffer
+    return d ~= "" and d or nil
+  end
+  function s:Disconnect() self.closed = true end
+  Q.tcpSockets[#Q.tcpSockets + 1] = s
+  return s
+end
+function Q.tcp() return Q.tcpSockets[#Q.tcpSockets] end
+function Q.tcpEvent(evt, err, s) s = s or Q.tcp(); s.EventHandler(s, evt, err) end
+function Q.tcpRecv(data, s)
+  s = s or Q.tcp()
+  s.buffer = s.buffer .. data; s.BufferLength = #s.buffer
+  s.EventHandler(s, "Data")
+end
+
 -- Loader --------------------------------------------------------------------
 function Q.load(path, propOverrides)
   Controls, Properties = nil, nil

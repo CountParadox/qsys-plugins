@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Q-SYS Building Control Plugins</title>
-<meta name="description" content="Q-SYS plugins for building control: Shelly relays and sensors, DALI lighting (Lunatone, Atios SmartCore), APC rack PDUs, Daikin ducted AC and Zigbee2MQTT blinds.">
+<meta name="description" content="Q-SYS plugins for building control: Shelly relays and sensors, DALI lighting (Lunatone, Atios SmartCore), APC rack PDUs, Daikin ducted AC, Zigbee2MQTT blinds and Shure MXA mic mute sync.">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -19,7 +19,7 @@
       <a class="btn btn-ghost" href="https://github.com/CountParadox/qsys-plugins">View on GitHub</a>
     </div>
     <ul class="facts">
-      <li><strong>6</strong> plugins</li>
+      <li><strong>7</strong> plugins</li>
       <li>Designer <strong>9.8+</strong></li>
       <li>Developed on <strong>10.5</strong> / Core 510i</li>
       <li>Offline test suite included</li>
@@ -175,6 +175,27 @@
       </div>
     </article>
 
+    <!-- Shure MXA -->
+    <article class="card">
+      <div class="card-head">
+        <span class="tag">Audio</span>
+        <h3>Shure MXA310 / MXA320 UC Mute</h3>
+        <p class="meta"><span class="ver">v0.1.0</span> <span class="badge badge-offline">Offline tests only</span></p>
+      </div>
+      <p>Keeps a Shure table array mic's mute button and LED ring in step with a UC engine (Teams, Zoom, USB bridge), over the mic's TCP command strings.</p>
+      <ul class="caps">
+        <li>Mute button press drives the UC mute (toggle trigger or set-state output)</li>
+        <li>LED ring shows the UC mute state, in logic or local mode</li>
+        <li>Muted/unmuted colour, solid or flashing, brightness, identify flash</li>
+        <li>Mic mute status, button state, model, firmware and device ID</li>
+      </ul>
+      <p class="note">The UC engine is a separate block: wire it to the plugin's UC pins.</p>
+      <div class="card-actions">
+        <a class="btn btn-primary" href="plugins/Shure-MXA310-UC-Mute.qplug" download>Download .qplug</a>
+        <a class="link" href="https://github.com/CountParadox/qsys-plugins/blob/main/plugins/Shure-MXA310-UC-Mute.qplug">Source</a>
+      </div>
+    </article>
+
   </div>
 </section>
 
@@ -257,6 +278,7 @@ DALI fittings ◄── DALI bus ◄── Atios SmartCore ◄═ ws://sc/ + HTT
       <tr><td>Daikin Ducted AC</td><td>0.1.2</td><td>Real BRP15B61 (8 zones) via the live bridge: reading, set temperature and zones. Power/mode/fan offline only.</td></tr>
       <tr><td>Atios SmartCore DALI</td><td>0.2.0</td><td>Mock Q-SYS runtime and simulated SmartCore.</td></tr>
       <tr><td>APC Switched Rack PDU</td><td>0.1.0</td><td>Simulated replies based on the APC manual. Not yet logged in to a real PDU.</td></tr>
+      <tr><td>Shure MXA310/MXA320 UC Mute</td><td>0.1.0</td><td>Offline tests only, against the MXA310 command strings. Not yet on a real mic or a Core.</td></tr>
       <tr><td>Zigbee2MQTT Blinds</td><td>1.0.0</td><td>Offline tests only; not yet in Designer or with a live broker.</td></tr>
     </tbody>
   </table>
