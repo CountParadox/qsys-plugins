@@ -38,7 +38,8 @@ ok(s.host == "192.0.2.20" and s.port == 2202, "connects to TCP 2202")
 ok(Controls.Online.Boolean and Controls.Status.Value == 0, "online")
 ok(has("SET MUTE_CONTROL_FUNC LOGIC"), "puts the button in logic mode")
 ok(has("SET LED_COLOR_MUTED RED") and has("SET LED_COLOR_UNMUTED GREEN"), "default colours")
-ok(has("SET LED_STATE_MUTED ON") and has("SET LED_BRIGHTNESS 5"), "default LED state and brightness")
+ok(has("SET LED_STATE_MUTED ON") and has("SET LED_STATE_UNMUTED ON") and has("SET LED_BRIGHTNESS 5"), "default LED state and brightness")
+ok(Controls.MutedLed.Boolean and Controls.UnmutedLed.Boolean and Controls.LedInit.String == "1", "new instance: both LEDs on")
 ok(has("GET DEVICE_AUDIO_MUTE") and has("GET MODEL"), "reads status")
 ok(has("SET DEV_LED_IN_STATE OFF"), "LED shows unmuted when UC is unmuted")
 ok(not has("SET DEVICE_AUDIO_MUTE ON") and not has("SET DEVICE_AUDIO_MUTE OFF"), "mic audio left alone")
@@ -92,8 +93,31 @@ Q.set("UnmutedColour", "String", "cyan")
 ok(has("SET LED_COLOR_UNMUTED CYAN"), "colour sent")
 Q.set("UnmutedColour", "String", "TARTAN")
 ok(#sent() == 1 and Controls.LastError.String:find("not a valid"), "invalid colour rejected")
-Q.set("MutedLedState", "String", "FLASHING")
+-- Muted and Unmuted LED are on/off toggles (a toggle wired to the pin works too).
+clear()
+Q.set("MutedLed", "Boolean", false)
+ok(has("SET LED_STATE_MUTED OFF") and #sent() == 1, "muted LED off sent")
+Q.set("MutedLed", "Boolean", true)
+ok(has("SET LED_STATE_MUTED ON"), "muted LED on sent")
+Q.set("UnmutedLed", "Boolean", false)
+ok(has("SET LED_STATE_UNMUTED OFF"), "unmuted LED off sent")
+Q.set("UnmutedLed", "Boolean", true)
+ok(has("SET LED_STATE_UNMUTED ON"), "unmuted LED on sent")
+for _, m in ipairs(sent()) do ok(not m:find("true") and not m:find("false"), "no true/false sent to the mic") end
+clear()
+Q.set("MutedFlashing", "Boolean", true)
 ok(has("SET LED_STATE_MUTED FLASHING"), "flashing sent")
+Q.set("MutedLed", "Boolean", false)
+ok(has("SET LED_STATE_MUTED OFF"), "off wins over flashing")
+Q.set("MutedLed", "Boolean", true)
+ok(count("SET LED_STATE_MUTED FLASHING") == 2, "back on, still flashing")
+-- The mic's reports update the toggles.
+rep("LED_STATE_UNMUTED OFF")
+ok(not Controls.UnmutedLed.Boolean, "mic OFF shown")
+rep("LED_STATE_UNMUTED FLASHING")
+ok(Controls.UnmutedLed.Boolean and Controls.UnmutedFlashing.Boolean, "mic FLASHING shown")
+rep("LED_STATE_UNMUTED ON")
+ok(Controls.UnmutedLed.Boolean and not Controls.UnmutedFlashing.Boolean, "mic ON shown")
 Q.set("Flash", "Boolean", true)
 ok(has("SET FLASH ON"), "identify flash")
 
@@ -190,5 +214,19 @@ clear()
 Q.set("UCMuted", "Boolean", true)
 Q.advance(3)
 ok(Controls.LastError.String:find("confirm") and has("GET DEVICE_AUDIO_MUTE"), "unconfirmed change reported")
+
+---------------------------------------------------------------------------
+-- Saved design with an LED turned off: stays off on the next run
+---------------------------------------------------------------------------
+for _, t in ipairs(Q.timers) do t:Stop() end
+Q.load(PLUGIN)
+Controls.IPAddress.String = "192.0.2.20"
+Controls.LedInit.String = "1"
+Controls.MutedLed.Boolean = false
+Controls.UnmutedLed.Boolean = true
+Controls.UnmutedFlashing.Boolean = true
+Q.run(PLUGIN)
+Q.tcpEvent("Connected")
+ok(has("SET LED_STATE_MUTED OFF") and has("SET LED_STATE_UNMUTED FLASHING"), "saved LED states sent on connect")
 
 print(string.format("test_shure_mxa: %d checks passed", pass))
