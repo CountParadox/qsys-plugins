@@ -129,7 +129,7 @@ The mics never mute themselves. Each is put in Logic mode, so its button only re
 | **Connected** (`connected`) | Lit while every mic is connected |
 | **Mic n~Button Pressed** (`mic.n.button`) | Lit while that mic's button is held, to tell which mic was pressed |
 | **Mic n~Connected**, **Status**, **Mic Muted**, **LED Shows Muted** | Per-mic connection, status, the mic's own audio mute (`DEVICE_AUDIO_MUTE`) and the LED ring's state |
-| **LED~...** (`led.muted.color`, `led.unmuted.color`, `led.muted.on`, `led.muted.flashing`, `led.unmuted.on`, `led.unmuted.flashing`, `led.brightness`) | The LED look for every mic |
+| **LED~...** (`led.muted.color`, `led.unmuted.color`, `led.muted.on`, `led.muted.flashing`, `led.unmuted.on`, `led.unmuted.flashing`) | The LED look for every mic |
 
 | Property | Use |
 |---|---|
@@ -139,9 +139,10 @@ The mics never mute themselves. Each is put in Logic mode, so its button only re
 | Invert LED In | Off by default: LED-in OFF shows the muted colour, as checked on an MXA310. Turn it on if the ring shows the unmuted colour while the DSP is muted |
 | Button Reports | Momentary (default): `MUTE_BUTTON_STATUS` goes ON on press and OFF on release. Latching: each change is one press |
 | Set Logic Mode | On (default): sets each mic's mute control to Logic on connect, so its button never mutes it. Status goes amber if a mic reports LOCAL |
+| Keep LEDs Lit | On (default): the ring always shows the muted or unmuted colour, never nothing. If a mic's muted or unmuted LED is off, on connect or later, the plugin turns it back on, and the LED on/off toggles can't turn it off |
 
-- On connect the plugin sends only Logic mode and the DSP's mute state. Each mic keeps its own colours, LED on/off and brightness. Once the DSP (or a user) changes an LED control, that setting is sent to every mic, and again to any mic that reconnects. Until then, the LED controls show mic 1's settings.
-- LED controls: muted and unmuted colour (red, green, blue, pink, purple, yellow, orange, white, plus gold, yellow-green, turquoise, powder blue, cyan, sky blue, light purple, violet and orchid on firmware 3.0+), an on/off toggle and a flashing toggle for each mute state, and brightness 0-5 (0 = off; firmware before 3.0 only has 0-2). **Identify** on each mic flashes it so you can find it (it stops after 30 s).
+- On connect the plugin sends Logic mode, the DSP's mute state and brightness 3. Each mic keeps its own colours (and, with Keep LEDs Lit off, its LED on/off). Once the DSP (or a user) changes an LED control, that setting is sent to every mic, and again to any mic that reconnects. Until then, the LED controls show mic 1's settings.
+- LED controls: muted and unmuted colour (red, green, blue, pink, purple, yellow, orange, white, plus gold, yellow-green, turquoise, powder blue, cyan, sky blue, light purple, violet and orchid on firmware 3.0+), an on/off toggle and a flashing toggle for each mute state. Brightness is fixed at 3 of 5 (60%): there is no dimming control, and the plugin puts it back to 3 if anything else changes it. **Identify** on each mic flashes it so you can find it (it stops after 30 s).
 - The LED-in commands only work while a mic's mute control is *Logic Out* (or *Disabled*).
 - The mics push every change, so the plugin only sends each mic a keep-alive every 10 s, and reconnects to a mic that has been silent for 25 s. One mic going offline doesn't affect the others.
 - 0.3.0 renamed every control to Q-SYS style (`mute`, `mute.toggle`, `mic.1.ip.address` and so on) and removed Local mode, Mic Audio Follows UC and the Mic Mute control. After updating an existing instance, re-enter the IP address and re-wire its pins.
