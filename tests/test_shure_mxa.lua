@@ -62,7 +62,7 @@ rep(1, "LED_COLOR_MUTED RED"); rep(1, "LED_COLOR_UNMUTED GREEN")
 rep(1, "LED_STATE_MUTED ON"); rep(1, "LED_STATE_UNMUTED OFF"); rep(1, "LED_BRIGHTNESS 5")
 ok(M(1, "model").String == "MXA310" and M(1, "firmware").String == "6.6.0.3", "padded values trimmed")
 ok(M(1, "device.id").String == "MXA310-50b9bd" and M(1, "mute.control").String == "LOGIC", "device ID, mute control")
-ok(C("led.muted.color").String == "RED" and C("led.unmuted.state").String == "OFF" and C("led.brightness").Value == 5,
+ok(C("led.muted.color").String == "RED" and C("led.muted.on").Boolean and not C("led.unmuted.on").Boolean and C("led.brightness").Value == 5,
   "LED controls show the mic's own settings")
 ok(not M(1, "muted").Boolean, "mic audio not muted")
 
@@ -106,6 +106,14 @@ Q.set("led.unmuted.color", "String", "TARTAN")
 ok(#socks[1].sent == 1 and M(1, "last.error").String:find("not a valid"), "invalid colour rejected")
 rep(1, "LED_COLOR_UNMUTED GREEN")
 ok(C("led.unmuted.color").String == "TARTAN", "a changed control is not overwritten by mic reports")
+Q.set("led.unmuted.on", "Boolean", true)
+ok(has(1, "SET LED_STATE_UNMUTED ON"), "unmuted LED turned on")
+Q.set("led.unmuted.flashing", "Boolean", true)
+ok(has(1, "SET LED_STATE_UNMUTED FLASHING"), "flashing")
+Q.set("led.unmuted.on", "Boolean", false)
+ok(has(1, "SET LED_STATE_UNMUTED OFF"), "off, even while flashing is set")
+rep(1, "LED_STATE_MUTED FLASHING")
+ok(C("led.muted.on").Boolean and C("led.muted.flashing").Boolean, "flashing reported as on + flashing")
 Q.set("mic.1.identify", "Boolean", true)
 ok(has(1, "SET FLASH ON"), "identify flash")
 rep(1, "ERR")
@@ -125,7 +133,10 @@ socks[1] = Q.tcp()
 Q.tcpEvent("Connected", nil, socks[1])
 ok(M(1, "connected").Boolean, "back online")
 ok(has(1, "SET LED_COLOR_UNMUTED CYAN"), "changed LED settings are re-sent on reconnect")
-ok(not has(1, "SET LED_COLOR_MUTED RED"), "untouched LED settings are not")
+ok(has(1, "SET LED_STATE_UNMUTED OFF") and not has(1, "SET LED_COLOR_MUTED RED"), "untouched LED settings are not")
+local n0 = 0
+for _, x in ipairs(socks[1].sent) do if x:find("SET LED_STATE_UNMUTED") then n0 = n0 + 1 end end
+ok(n0 == 1, "an LED state is sent once, not once per toggle")
 
 -- Closed socket; events from an old socket are ignored.
 Q.tcpEvent("Closed", nil, socks[1])
