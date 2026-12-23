@@ -12,9 +12,12 @@
 -- (DEV_LED_IN_STATE, or CHAN_LED_IN_STATE for Segments lighting). On an MXA310 (firmware
 -- 6.6.0.3) LED-in OFF shows the muted colour and ON the unmuted colour.
 --
---   UC Muted (input)         <- the DSP's mute state
---   UC Mute Toggle (output)  -> pulses once per press on any mic
---   UC Mute Request (output) -> set to the mute state a press asks for
+--   All Mics~Mute (In)            <- the DSP's or UC engine's mute state (a toggle, a 0/1
+--                                    value, or text such as "muted"/"unmuted", "true"/"false")
+--   All Mics~Mute Toggle (Out)    -> pulses once per press on any mic
+--   All Mics~Mute Request (Out)   -> set to the mute state a press asks for
+--   All Mics~Button Toggle (Out)  -> flips high/low on every press on any mic, and follows
+--                                    Mute (In) when that changes
 --
 -- The plugin does not decide the LED's look. On connect it sends only Logic mode and the
 -- LED-in state, plus a fixed brightness (3 of 5). Colours and LED states are sent only once they are changed
@@ -22,8 +25,8 @@
 
 PluginInfo = {
   Name = "Shure~MXA310/MXA320 UC Mute",
-  Version = "0.3.0",
-  BuildVersion = "0.3.0.0",
+  Version = "0.4.0",
+  BuildVersion = "0.4.0.0",
   Id = "5f5ba5f2-757b-4fd2-8802-ef2acba9fc28",
   Author = "qsys-plugins",
   Description = "Shure MXA310/MXA320 (one or more): mute button presses to a DSP, LED ring driven by the DSP's mute state",
@@ -84,8 +87,9 @@ function GetControls(props)
   local c = {
     { Name = "reconnect", ControlType = "Button", ButtonType = "Trigger", UserPin = true, PinStyle = "Input", Count = 1 },
     { Name = "connected", ControlType = "Indicator", IndicatorType = "Led", UserPin = true, PinStyle = "Output", Count = 1 },
-    { Name = "button", ControlType = "Indicator", IndicatorType = "Led", UserPin = true, PinStyle = "Output", Count = 1 },
-    -- DSP
+    -- Latched: flips on every press on any mic (not a momentary pulse).
+    { Name = "button", ControlType = "Button", ButtonType = "Toggle", UserPin = true, PinStyle = "Output", Count = 1 },
+    -- All Mics: shared with the DSP or UC engine
     { Name = "mute", ControlType = "Button", ButtonType = "Toggle", UserPin = true, PinStyle = "Input", Count = 1 },
     { Name = "mute.toggle", ControlType = "Button", ButtonType = "Trigger", UserPin = true, PinStyle = "Output", Count = 1 },
     { Name = "mute.request", ControlType = "Button", ButtonType = "Toggle", UserPin = true, PinStyle = "Output", Count = 1 },
@@ -123,12 +127,12 @@ function GetControlLayout(props)
     text(t, 10, LBL - 14); ctl(name, pretty, LBL, w, style, legend); y = y + ROW
   end
 
-  box("DSP", 5)
-  row("Mute (in)", "mute", "DSP~Mute (In)", 60, "Button")
-  row("Mute toggle (out)", "mute.toggle", "DSP~Mute Toggle (Out)", 60, "Button", "Toggle")
-  row("Mute request (out)", "mute.request", "DSP~Mute Request (Out)", 60, "Button")
-  row("Any button pressed", "button", "DSP~Button Pressed", 18, "Led")
-  row("All mics connected", "connected", "Connected", 18, "Led")
+  box("All Mics", 5)
+  row("Mute (in)", "mute", "All Mics~Mute (In)", 60, "Button")
+  row("Mute toggle (out)", "mute.toggle", "All Mics~Mute Toggle (Out)", 60, "Button", "Toggle")
+  row("Mute request (out)", "mute.request", "All Mics~Mute Request (Out)", 60, "Button")
+  row("Button toggle (out)", "button", "All Mics~Button Toggle (Out)", 60, "Button", "Pressed")
+  row("All mics connected", "connected", "All Mics~Connected", 18, "Led")
   ctl("reconnect", "Reconnect", LBL + 40, 80, "Button", "Reconnect")
   y = y + 8
 
@@ -237,7 +241,16 @@ if Controls then
     end
   end
 
-  local function ucMuted() return Controls.mute.Boolean end
+  -- Mute (In) may be wired from a toggle, a 0/1 value or a text pin, so read all three.
+  local TRUE_S = { ["true"] = true, ["1"] = true, on = true, yes = true, mute = true, muted = true }
+  local FALSE_S = { ["false"] = false, ["0"] = false, off = false, no = false, unmute = false, unmuted = false }
+  local function ucMuted()
+    local c = Controls.mute
+    local s = trim(c.String):lower()
+    if TRUE_S[s] then return true end
+    if FALSE_S[s] == false then return false end
+    return c.Boolean or (tonumber(c.Value) or 0) ~= 0
+  end
 
   -- Ask the DSP to change its mute.
   local function requestUC(muted)
@@ -249,13 +262,9 @@ if Controls then
   local mics = {}
 
   local function updateSummary()
-    local all, any = true, false
-    for _, m in ipairs(mics) do
-      all = all and m.connected
-      any = any or m.buttonDown
-    end
+    local all = true
+    for _, m in ipairs(mics) do all = all and m.connected end
     Controls.connected.Boolean = all
-    Controls.button.Boolean = any
   end
 
   ---------------------------------------------------------------------------
@@ -299,7 +308,10 @@ if Controls then
       C("button").Boolean = on
       updateSummary()
       local press = LATCHING and (on ~= was) or (on and not was)
-      if press then requestUC(not ucMuted()) end
+      if press then
+        Controls.button.Boolean = not Controls.button.Boolean
+        requestUC(not ucMuted())
+      end
     end
 
     -- The shared LED controls show mic 1's settings until they are changed in Q-SYS.
@@ -488,9 +500,13 @@ if Controls then
   ---------------------------------------------------------------------------
   -- Shared controls
   ---------------------------------------------------------------------------
-  Controls.mute.EventHandler = function(c)
-    Controls["mute.request"].Boolean = c.Boolean -- so the next request is always a change
-    for _, m in ipairs(mics) do m.setLedIn(c.Boolean) end
+  Controls.mute.EventHandler = function()
+    local muted = ucMuted()
+    if DEBUG then print("[MXA] Mute (In)", Controls.mute.String, Controls.mute.Value, "->", muted) end
+    -- So the next press is always a change.
+    Controls["mute.request"].Boolean = muted
+    Controls.button.Boolean = muted
+    for _, m in ipairs(mics) do m.setLedIn(muted) end
   end
 
   for _, l in ipairs(LOOK) do
@@ -514,5 +530,6 @@ if Controls then
   Controls.reconnect.EventHandler = function() for _, m in ipairs(mics) do m.connect() end end
 
   Controls["mute.request"].Boolean = ucMuted()
+  Controls.button.Boolean = ucMuted()
   for _, m in ipairs(mics) do m.connect() end
 end

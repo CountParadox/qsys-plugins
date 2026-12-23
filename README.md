@@ -122,11 +122,11 @@ The mics never mute themselves. Each is put in Logic mode, so its button only re
 
 | Pin | Use |
 |---|---|
-| **DSP~Mute (In)** (`mute`) | The DSP's mute state. Sets every mic's LED ring to the muted or unmuted colour |
-| **DSP~Mute Toggle (Out)** (`mute.toggle`) | Pulses once per press on any mic. Wire to a mute *toggle* trigger |
-| **DSP~Mute Request (Out)** (`mute.request`) | Set to the mute state a press asks for. Wire to a mute *set* control instead of the toggle. It copies Mute (In) whenever that changes, so every press is a change |
-| **DSP~Button Pressed** (`button`) | Lit while any mic's button is held |
-| **Connected** (`connected`) | Lit while every mic is connected |
+| **All Mics~Mute (In)** (`mute`) | The DSP's or UC engine's mute state. Sets every mic's LED ring to the muted or unmuted colour. Takes a toggle, a 0/1 value, or text (`muted`/`unmuted`, `true`/`false`, `on`/`off`) |
+| **All Mics~Mute Toggle (Out)** (`mute.toggle`) | Pulses once per press on any mic. Wire to a mute *toggle* trigger |
+| **All Mics~Mute Request (Out)** (`mute.request`) | Set to the mute state a press asks for. Wire to a mute *set* control instead of the toggle. It copies Mute (In) whenever that changes, so every press is a change |
+| **All Mics~Button Toggle (Out)** (`button`) | Flips high or low on every press on any mic (latched, not a pulse). It copies Mute (In) whenever that changes, so it stays in step with the UC engine |
+| **All Mics~Connected** (`connected`) | Lit while every mic is connected |
 | **Mic n~Button Pressed** (`mic.n.button`) | Lit while that mic's button is held, to tell which mic was pressed |
 | **Mic n~Connected**, **Status**, **Mic Muted**, **LED Shows Muted** | Per-mic connection, status, the mic's own audio mute (`DEVICE_AUDIO_MUTE`) and the LED ring's state |
 | **LED~...** (`led.muted.color`, `led.unmuted.color`, `led.muted.on`, `led.muted.flashing`, `led.unmuted.on`, `led.unmuted.flashing`) | The LED look for every mic |
@@ -145,6 +145,7 @@ The mics never mute themselves. Each is put in Logic mode, so its button only re
 - LED controls: muted and unmuted colour (red, green, blue, pink, purple, yellow, orange, white, plus gold, yellow-green, turquoise, powder blue, cyan, sky blue, light purple, violet and orchid on firmware 3.0+), an on/off toggle and a flashing toggle for each mute state. Brightness is fixed at 3 of 5 (60%): there is no dimming control, and the plugin puts it back to 3 if anything else changes it. **Identify** on each mic flashes it so you can find it (it stops after 30 s).
 - The LED-in commands only work while a mic's mute control is *Logic Out* (or *Disabled*).
 - The mics push every change, so the plugin only sends each mic a keep-alive every 10 s, and reconnects to a mic that has been silent for 25 s. One mic going offline doesn't affect the others.
+- 0.4.0 renamed the DSP pins to **All Mics~...** (the control names, and so the wiring, are unchanged) and turned the `button` output from a momentary LED into a latched toggle. Re-wire anything on the old Button Pressed pin.
 - 0.3.0 renamed every control to Q-SYS style (`mute`, `mute.toggle`, `mic.1.ip.address` and so on) and removed Local mode, Mic Audio Follows UC and the Mic Mute control. After updating an existing instance, re-enter the IP address and re-wire its pins.
 
 ### Device types
@@ -178,7 +179,7 @@ Enter the broker details on the plugin's Setup page, turn on **Enable**, then pi
 - Daikin plugin 0.1.2: tested from a PC against a real BRP15B61 (firmware 1.3.0, 8 zones) with the live bridge. Reading, changing the set temperature, and opening and closing a zone all work, and the unit's other settings and zone names were unchanged. One of the five writes got no reply and wasn't applied; the cause is unknown, and the same command worked when sent again. The plugin shows this in **Last Error** and doesn't retry, so check the read-back state after a command that matters. These tests used 0.1.1; 0.1.2 only raises the request timeout from 5 s to 10 s, after one reply took 3.2 s. Power, mode and fan commands have only been tested offline (they use the same request as the set temperature), and the fault display has not seen a real fault. The format follows [pydaikin](https://github.com/fredrike/pydaikin), the library Home Assistant's Daikin integration uses. Not yet run in Designer or on a Core. **On the first Core run, check that switching a zone leaves the zone names unchanged:** they must be sent exactly as received, and pydaikin's developers found that re-encoding them can rename every zone.
 - DT7 relays and DT8 colour are implemented to IEC 62386-208/-209 and tested against a simulated bus only: every fitting on site is DT6. Test them on real gear before relying on them.
 - Atios SmartCore plugin 0.2.0 has been tested offline only, against a mock Q-SYS runtime and a fake SmartCore. The first run on the Core is the meeting-room pilot.
-- Shure MXA plugin 0.3.0: tested from a PC against a real MXA310 (firmware 6.6.0.3) with the live bridge. A press is momentary (`MUTE_BUTTON_STATUS` ON, then OFF about 0.5 s later on release), and each press gave one request to the DSP. The mic never muted its own audio. The ring turned red when the DSP muted and green when it unmuted, and an unmuted LED that was set to off was turned on. On this mic, LED-in OFF shows the muted colour. Only one mic was available, so multiple mics are tested offline only. MXA320 command strings weren't available to check; it is assumed to use the same commands. Not yet run in Designer or on a Core.
+- Shure MXA plugin 0.3.0 (0.4.0 changes tested offline only): tested from a PC against a real MXA310 (firmware 6.6.0.3) with the live bridge. A press is momentary (`MUTE_BUTTON_STATUS` ON, then OFF about 0.5 s later on release), and each press gave one request to the DSP. The mic never muted its own audio. The ring turned red when the DSP muted and green when it unmuted, and an unmuted LED that was set to off was turned on. On this mic, LED-in OFF shows the muted colour. Only one mic was available, so multiple mics are tested offline only. MXA320 command strings weren't available to check; it is assumed to use the same commands. Not yet run in Designer or on a Core.
 - **Not yet supported:** Shelly authentication, RGBW colour mode on Shelly devices, Pro 3EM / Pro EM-50 meters, DALI zones, and (Atios plugin only) single-address rows and named DALI-2 push-button events
 
 ## Tests

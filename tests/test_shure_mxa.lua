@@ -79,7 +79,8 @@ rep(1, "MUTE_BUTTON_STATUS ON")
 ok(M(1, "button").Boolean and C("button").Boolean, "button pressed shown")
 ok(C("mute.toggle").triggers == trig + 1 and C("mute.request").Boolean == true, "press asks the DSP to mute")
 rep(1, "MUTE_BUTTON_STATUS OFF")
-ok(C("mute.toggle").triggers == trig + 1 and not C("button").Boolean, "release is not a second press")
+ok(C("mute.toggle").triggers == trig + 1 and C("button").Boolean and not M(1, "button").Boolean,
+  "release is not a second press; Button Toggle stays high")
 clear()
 ok(#socks[1].sent == 0, "a press sends nothing to the mic: the LED waits for the DSP")
 
@@ -90,10 +91,11 @@ rep(1, "DEV_MUTE_STATUS_LED_STATE ON")
 ok(M(1, "led.muted").Boolean, "LED state shown")
 rep(1, "MUTE_BUTTON_STATUS ON"); rep(1, "MUTE_BUTTON_STATUS OFF")
 ok(C("mute.request").Boolean == false and C("mute.toggle").triggers == trig + 2, "second press asks to unmute")
+ok(not C("button").Boolean, "Button Toggle goes low on the second press")
 
 -- DSP unmuted elsewhere: request follows, so the next press is a change.
 Q.set("mute", "Boolean", false)
-ok(C("mute.request").Boolean == false, "request mirrors the DSP state")
+ok(C("mute.request").Boolean == false and not C("button").Boolean, "request and Button Toggle mirror the DSP state")
 rep(1, "MUTE_BUTTON_STATUS ON"); rep(1, "MUTE_BUTTON_STATUS OFF")
 ok(C("mute.request").Boolean == true, "press after a DSP-side change mutes")
 
@@ -151,7 +153,7 @@ ok(n0 == 1, "an LED state is sent once, not once per toggle")
 Q.tcpEvent("Closed", nil, socks[1])
 ok(M(1, "status").Value == 4 and socks[1].closed, "closed handled")
 Q.tcpRecv("< REP MUTE_BUTTON_STATUS ON >", old)
-ok(not C("button").Boolean, "stale socket ignored")
+ok(not M(1, "button").Boolean, "stale socket ignored")
 
 ---------------------------------------------------------------------------
 -- Two mics
@@ -163,7 +165,8 @@ ok(C("connected").Boolean, "all connected")
 
 trig = C("mute.toggle").triggers
 rep(2, "MUTE_BUTTON_STATUS ON")
-ok(M(2, "button").Boolean and not M(1, "button").Boolean and C("button").Boolean, "which mic was pressed")
+ok(M(2, "button").Boolean and not M(1, "button").Boolean, "which mic was pressed")
+ok(not C("button").Boolean, "Button Toggle started high (muted) and flipped low")
 ok(C("mute.toggle").triggers == trig + 1 and C("mute.request").Boolean == false, "mic 2 press asks to unmute")
 rep(2, "MUTE_BUTTON_STATUS OFF")
 clear()
@@ -189,6 +192,34 @@ ok(M(1, "connected").Boolean and not M(2, "connected").Boolean and not C("connec
 trig = C("mute.toggle").triggers
 rep(1, "MUTE_BUTTON_STATUS ON")
 ok(C("mute.toggle").triggers == trig + 1, "press still reaches the DSP")
+
+---------------------------------------------------------------------------
+-- Button Toggle without any Mute (In) feedback: flips on every press
+---------------------------------------------------------------------------
+start()
+local seen = {}
+for k = 1, 4 do
+  rep(1, "MUTE_BUTTON_STATUS ON"); rep(1, "MUTE_BUTTON_STATUS OFF")
+  seen[k] = C("button").Boolean
+end
+ok(seen[1] and not seen[2] and seen[3] and not seen[4], "Button Toggle: high, low, high, low")
+
+---------------------------------------------------------------------------
+-- Mute (In) wired from a text or value pin
+---------------------------------------------------------------------------
+start()
+clear()
+Q.set("mute", "String", "Muted")
+ok(has(1, "SET DEV_LED_IN_STATE OFF") and C("mute.request").Boolean, "text Muted sets the LED to muted")
+clear()
+Q.set("mute", "String", "unmuted")
+ok(has(1, "SET DEV_LED_IN_STATE ON") and not C("mute.request").Boolean, "text unmuted sets the LED to unmuted")
+clear()
+Q.set("mute", "Value", 1)
+ok(has(1, "SET DEV_LED_IN_STATE OFF"), "value 1 sets the LED to muted")
+clear()
+Q.set("mute", "Value", 0)
+ok(has(1, "SET DEV_LED_IN_STATE ON"), "value 0 sets the LED to unmuted")
 
 ---------------------------------------------------------------------------
 -- Options
