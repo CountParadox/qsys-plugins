@@ -180,16 +180,16 @@
       <div class="card-head">
         <span class="tag">Audio</span>
         <h3>Shure MXA310 / MXA320 UC Mute</h3>
-        <p class="meta"><span class="ver">v0.3.0</span> <span class="badge badge-live">Tested on a real mic</span></p>
+        <p class="meta"><span class="ver">v0.4.0</span> <span class="badge badge-live">Tested on a real mic</span></p>
       </div>
       <p>One to eight Shure table array mics whose mute buttons and LED rings are run by the DSP, over the mics' TCP command strings.</p>
       <ul class="caps">
-        <li>A press on any mic goes to the DSP (toggle trigger or set-state output), plus a per-mic pressed pin</li>
+        <li>A press on any mic goes to the DSP (toggle trigger, set-state output or a latched toggle), plus a per-mic pressed pin</li>
         <li>The DSP's mute state sets every mic's LED ring; the mics never mute themselves</li>
         <li>Ring always lit red or green, at a fixed brightness; colours and flashing set once for every mic</li>
         <li>Per-mic status, model, firmware, device ID and identify flash</li>
       </ul>
-      <p class="note">The DSP or UC engine is a separate block: wire it to the plugin's DSP pins.</p>
+      <p class="note">The DSP or UC engine is a separate block: wire it to the plugin's All Mics pins.</p>
       <div class="card-actions">
         <a class="btn btn-primary" href="plugins/Shure-MXA310-UC-Mute.qplug" download>Download .qplug</a>
         <a class="link" href="https://github.com/CountParadox/qsys-plugins/blob/main/plugins/Shure-MXA310-UC-Mute.qplug">Source</a>
@@ -278,7 +278,7 @@ DALI fittings ◄── DALI bus ◄── Atios SmartCore ◄═ ws://sc/ + HTT
       <tr><td>Daikin Ducted AC</td><td>0.1.2</td><td>Real BRP15B61 (8 zones) via the live bridge: reading, set temperature and zones. Power/mode/fan offline only.</td></tr>
       <tr><td>Atios SmartCore DALI</td><td>0.2.0</td><td>Mock Q-SYS runtime and simulated SmartCore.</td></tr>
       <tr><td>APC Switched Rack PDU</td><td>0.1.0</td><td>Simulated replies based on the APC manual. Not yet logged in to a real PDU.</td></tr>
-      <tr><td>Shure MXA310/MXA320 UC Mute</td><td>0.3.0</td><td>Real MXA310 (firmware 6.6.0.3) from a PC via the live bridge: button presses, DSP-driven red/green ring. Multiple mics offline only. Not yet on a Core.</td></tr>
+      <tr><td>Shure MXA310/MXA320 UC Mute</td><td>0.4.0</td><td>Real MXA310 (firmware 6.6.0.3) from a PC via the live bridge: button presses, DSP-driven red/green ring. Multiple mics offline only. Not yet on a Core.</td></tr>
       <tr><td>Zigbee2MQTT Blinds</td><td>1.0.0</td><td>Offline tests only; not yet in Designer or with a live broker.</td></tr>
     </tbody>
   </table>
