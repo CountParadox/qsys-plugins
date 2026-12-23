@@ -180,13 +180,13 @@
       <div class="card-head">
         <span class="tag">Audio</span>
         <h3>Shure MXA310 / MXA320 UC Mute</h3>
-        <p class="meta"><span class="ver">v0.1.0</span> <span class="badge badge-offline">Offline tests only</span></p>
+        <p class="meta"><span class="ver">v0.2.0</span> <span class="badge badge-offline">Offline tests only</span></p>
       </div>
       <p>Keeps a Shure table array mic's mute button and LED ring in step with a UC engine (Teams, Zoom, USB bridge), over the mic's TCP command strings.</p>
       <ul class="caps">
         <li>Mute button press drives the UC mute (toggle trigger or set-state output)</li>
         <li>LED ring shows the UC mute state, in logic or local mode</li>
-        <li>Muted/unmuted colour, solid or flashing, brightness, identify flash</li>
+        <li>Muted/unmuted colour, LED on/off and flashing toggles, brightness, identify flash</li>
         <li>Mic mute status, button state, model, firmware and device ID</li>
       </ul>
       <p class="note">The UC engine is a separate block: wire it to the plugin's UC pins.</p>
@@ -278,7 +278,7 @@ DALI fittings ◄── DALI bus ◄── Atios SmartCore ◄═ ws://sc/ + HTT
       <tr><td>Daikin Ducted AC</td><td>0.1.2</td><td>Real BRP15B61 (8 zones) via the live bridge: reading, set temperature and zones. Power/mode/fan offline only.</td></tr>
       <tr><td>Atios SmartCore DALI</td><td>0.2.0</td><td>Mock Q-SYS runtime and simulated SmartCore.</td></tr>
       <tr><td>APC Switched Rack PDU</td><td>0.1.0</td><td>Simulated replies based on the APC manual. Not yet logged in to a real PDU.</td></tr>
-      <tr><td>Shure MXA310/MXA320 UC Mute</td><td>0.1.0</td><td>Offline tests only, against the MXA310 command strings. Not yet on a real mic or a Core.</td></tr>
+      <tr><td>Shure MXA310/MXA320 UC Mute</td><td>0.2.0</td><td>Offline tests only, against the MXA310 command strings. Not yet on a real mic or a Core.</td></tr>
       <tr><td>Zigbee2MQTT Blinds</td><td>1.0.0</td><td>Offline tests only; not yet in Designer or with a live broker.</td></tr>
     </tbody>
   </table>

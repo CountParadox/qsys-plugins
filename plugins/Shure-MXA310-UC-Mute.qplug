@@ -20,8 +20,8 @@
 
 PluginInfo = {
   Name = "Shure~MXA310/MXA320 UC Mute",
-  Version = "0.1.0",
-  BuildVersion = "0.1.0.0",
+  Version = "0.2.0",
+  BuildVersion = "0.2.0.0",
   Id = "5f5ba5f2-757b-4fd2-8802-ef2acba9fc28",
   Author = "qsys-plugins",
   Description = "Shure MXA310/MXA320: mute status, mute button and LED colour synced with a UC engine's mute",
@@ -32,7 +32,6 @@ local COLOURS = {
   -- firmware 3.0 and newer
   "GOLD", "YELLOWGREEN", "TURQUOISE", "POWDERBLUE", "CYAN", "SKYBLUE", "LIGHTPURPLE", "VIOLET", "ORCHID",
 }
-local LED_STATES = { "ON", "FLASHING", "OFF" }
 
 function GetColor(props)
   return { 40, 90, 160 }
@@ -65,6 +64,7 @@ function GetControls(props)
   local function led(name, pin) return { Name = name, ControlType = "Indicator", IndicatorType = "Led", UserPin = true, PinStyle = pin or "Output", Count = 1 } end
   local function text(name, pin) return { Name = name, ControlType = "Indicator", IndicatorType = "Text", UserPin = pin ~= nil, PinStyle = pin, Count = 1 } end
   local function combo(name) return { Name = name, ControlType = "Text", UserPin = true, PinStyle = "Both", Count = 1 } end
+  local function toggle(name) return { Name = name, ControlType = "Button", ButtonType = "Toggle", UserPin = true, PinStyle = "Both", Count = 1 } end
   return {
     { Name = "IPAddress", ControlType = "Text", UserPin = true, PinStyle = "Input", Count = 1 },
     { Name = "Reconnect", ControlType = "Button", ButtonType = "Trigger", UserPin = true, PinStyle = "Input", Count = 1 },
@@ -82,7 +82,11 @@ function GetControls(props)
     { Name = "UCMuteToggle", ControlType = "Button", ButtonType = "Trigger", UserPin = true, PinStyle = "Output", Count = 1 },
     { Name = "UCMuteRequest", ControlType = "Button", ButtonType = "Toggle", UserPin = true, PinStyle = "Output", Count = 1 },
     -- LED settings
-    combo("MutedColour"), combo("UnmutedColour"), combo("MutedLedState"), combo("UnmutedLedState"),
+    combo("MutedColour"), combo("UnmutedColour"),
+    -- LED on/off for each mute state, and whether it flashes while on.
+    toggle("MutedLed"), toggle("UnmutedLed"), toggle("MutedFlashing"), toggle("UnmutedFlashing"),
+    -- Hidden: set once a new instance has had its LEDs turned on, so a saved Off stays off.
+    { Name = "LedInit", ControlType = "Text", Count = 1 },
     { Name = "Brightness", ControlType = "Knob", ControlUnit = "Integer", Min = 0, Max = 5, UserPin = true, PinStyle = "Both", Count = 1 },
     { Name = "Flash", ControlType = "Button", ButtonType = "Toggle", UserPin = true, PinStyle = "Both", Count = 1 },
   }
@@ -134,15 +138,22 @@ function GetControlLayout(props)
   row("Mute request (out)", "UCMuteRequest", "UC~Mute Request (Out)", 60, "Button")
   y = y + 8
 
-  box("LED", 6)
+  box("LED", 8)
   row("Muted colour", "MutedColour", "LED~Muted Colour", 140, "ComboBox")
   row("Unmuted colour", "UnmutedColour", "LED~Unmuted Colour", 140, "ComboBox")
-  row("Muted LED", "MutedLedState", "LED~Muted State", 140, "ComboBox")
-  row("Unmuted LED", "UnmutedLedState", "LED~Unmuted State", 140, "ComboBox")
+  row("Muted LED", "MutedLed", "LED~Muted LED", 60, "Button")
+  row("Muted flashing", "MutedFlashing", "LED~Muted Flashing", 60, "Button")
+  row("Unmuted LED", "UnmutedLed", "LED~Unmuted LED", 60, "Button")
+  row("Unmuted flashing", "UnmutedFlashing", "LED~Unmuted Flashing", 60, "Button")
   row("Brightness (0-5)", "Brightness", "LED~Brightness", 60, "Text")
   row("Flash (identify)", "Flash", "LED~Flash", 60, "Button")
   layout["UCMuteToggle"].Legend = "Toggle"
   layout["Flash"].Legend = "Flash"
+  layout["MutedLed"].Legend = "On"
+  layout["UnmutedLed"].Legend = "On"
+  layout["MutedFlashing"].Legend = "Flash"
+  layout["UnmutedFlashing"].Legend = "Flash"
+  layout["LedInit"] = { PrettyName = "LED~Init", Position = { 0, 0 }, Size = { 1, 1 }, Style = "Text", IsInvisible = true }
   return layout, graphics
 end
 
@@ -171,18 +182,33 @@ if Controls then
 
   Controls.MutedColour.Choices = COLOURS
   Controls.UnmutedColour.Choices = COLOURS
-  Controls.MutedLedState.Choices = LED_STATES
-  Controls.UnmutedLedState.Choices = LED_STATES
   -- Defaults for a new instance: Shure's own (red muted, green unmuted, solid, full brightness).
   local function default(name, v) if trim(Controls[name].String) == "" then Controls[name].String = v end end
   default("MutedColour", "RED"); default("UnmutedColour", "GREEN")
-  default("MutedLedState", "ON"); default("UnmutedLedState", "ON")
+  -- Toggles start off in a new instance, so turn both LEDs on once (Shure's default is on).
+  if trim(Controls.LedInit.String) == "" then
+    Controls.MutedLed.Boolean = true; Controls.UnmutedLed.Boolean = true
+    Controls.LedInit.String = "1"
+  end
   if CONFIGURE and Controls.Brightness.Value == 0 and trim(Controls.Brightness.String) == "" then Controls.Brightness.Value = 5 end
 
   local function setStatus(code, t)
     Controls.Status.Value = code
     Controls.Status.String = t or ""
     Controls.Online.Boolean = (code == 0 or code == 1)
+  end
+
+  -- The mic's LED state for one mute state: OFF, ON (solid) or FLASHING.
+  local function ledState(which)
+    if not Controls[which .. "Led"].Boolean then return "OFF" end
+    return Controls[which .. "Flashing"].Boolean and "FLASHING" or "ON"
+  end
+  local function showLedState(which, v)
+    if v == "OFF" then Controls[which .. "Led"].Boolean = false
+    elseif v == "ON" or v == "FLASHING" then
+      Controls[which .. "Led"].Boolean = true
+      Controls[which .. "Flashing"].Boolean = (v == "FLASHING")
+    end
   end
 
   local function send(cmd)
@@ -274,8 +300,8 @@ if Controls then
     end,
     LED_COLOR_MUTED = function(v) Controls.MutedColour.String = v end,
     LED_COLOR_UNMUTED = function(v) Controls.UnmutedColour.String = v end,
-    LED_STATE_MUTED = function(v) Controls.MutedLedState.String = v end,
-    LED_STATE_UNMUTED = function(v) Controls.UnmutedLedState.String = v end,
+    LED_STATE_MUTED = function(v) showLedState("Muted", v) end,
+    LED_STATE_UNMUTED = function(v) showLedState("Unmuted", v) end,
     LED_BRIGHTNESS = function(v) local n = tonumber(v); if n then Controls.Brightness.Value = n end end,
     FLASH = function(v) Controls.Flash.Boolean = v == "ON" end,
     DEV_MUTE_STATUS_LED_STATE = function(v) Controls.LedMuted.Boolean = v == "ON" end,
@@ -337,8 +363,8 @@ if Controls then
     send("SET MUTE_CONTROL_FUNC " .. (LOGIC and "LOGIC" or "LOCAL"))
     send("SET LED_COLOR_MUTED " .. trim(Controls.MutedColour.String))
     send("SET LED_COLOR_UNMUTED " .. trim(Controls.UnmutedColour.String))
-    send("SET LED_STATE_MUTED " .. trim(Controls.MutedLedState.String))
-    send("SET LED_STATE_UNMUTED " .. trim(Controls.UnmutedLedState.String))
+    send("SET LED_STATE_MUTED " .. ledState("Muted"))
+    send("SET LED_STATE_UNMUTED " .. ledState("Unmuted"))
     send("SET LED_BRIGHTNESS " .. math.floor(Controls.Brightness.Value))
   end
 
@@ -451,8 +477,12 @@ if Controls then
   end
   sendChoice("MutedColour", "LED_COLOR_MUTED", COLOURS)
   sendChoice("UnmutedColour", "LED_COLOR_UNMUTED", COLOURS)
-  sendChoice("MutedLedState", "LED_STATE_MUTED", LED_STATES)
-  sendChoice("UnmutedLedState", "LED_STATE_UNMUTED", LED_STATES)
+  for _, which in ipairs({ "Muted", "Unmuted" }) do
+    local param = "LED_STATE_" .. which:upper()
+    local function sendState() send("SET " .. param .. " " .. ledState(which)) end
+    Controls[which .. "Led"].EventHandler = sendState
+    Controls[which .. "Flashing"].EventHandler = sendState
+  end
   Controls.Brightness.EventHandler = function(c) send("SET LED_BRIGHTNESS " .. math.floor(c.Value)) end
   Controls.Flash.EventHandler = function(c) send("SET FLASH " .. (c.Boolean and "ON" or "OFF")) end
 
