@@ -17,7 +17,7 @@
 --   UC Mute Request (output) -> set to the mute state a press asks for
 --
 -- The plugin does not decide the LED's look. On connect it sends only Logic mode and the
--- LED-in state. Colours, LED states and brightness are sent only once they are changed
+-- LED-in state, plus a fixed brightness (3 of 5). Colours and LED states are sent only once they are changed
 -- (by the DSP or a user), and from then on to every mic, including one that reconnects.
 
 PluginInfo = {
@@ -58,6 +58,9 @@ function GetProperties()
     { Name = "Button Reports", Type = "enum", Choices = { "Momentary", "Latching" }, Value = "Momentary" },
     -- Put each mic in Logic mode on connect, so its button never mutes it.
     { Name = "Set Logic Mode", Type = "boolean", Value = true },
+    -- The ring always shows the muted or unmuted colour, never nothing: a mic whose muted or
+    -- unmuted LED is off has it turned back on, and the off toggles are refused.
+    { Name = "Keep LEDs Lit", Type = "boolean", Value = true },
     { Name = "Debug", Type = "boolean", Value = false },
   }
 end
@@ -90,7 +93,6 @@ function GetControls(props)
     combo("led.muted.color"), combo("led.unmuted.color"),
     -- LED on/off for each mute state, and whether it flashes while on.
     toggle("led.muted.on"), toggle("led.muted.flashing"), toggle("led.unmuted.on"), toggle("led.unmuted.flashing"),
-    { Name = "led.brightness", ControlType = "Knob", ControlUnit = "Integer", Min = 0, Max = 5, UserPin = true, PinStyle = "Both", Count = 1 },
   }
   for i = 1, props["Mic Count"].Value do
     for _, d in ipairs(micControls(i)) do c[#c + 1] = d end
@@ -130,14 +132,13 @@ function GetControlLayout(props)
   ctl("reconnect", "Reconnect", LBL + 40, 80, "Button", "Reconnect")
   y = y + 8
 
-  box("LED (all mics)", 7)
+  box("LED (all mics)", 6)
   row("Muted colour", "led.muted.color", "LED~Muted Color", 140, "ComboBox")
   row("Unmuted colour", "led.unmuted.color", "LED~Unmuted Color", 140, "ComboBox")
   row("Muted LED", "led.muted.on", "LED~Muted LED", 60, "Button", "On")
   row("Muted flashing", "led.muted.flashing", "LED~Muted Flashing", 60, "Button", "Flash")
   row("Unmuted LED", "led.unmuted.on", "LED~Unmuted LED", 60, "Button", "On")
   row("Unmuted flashing", "led.unmuted.flashing", "LED~Unmuted Flashing", 60, "Button", "Flash")
-  row("Brightness (0-5)", "led.brightness", "LED~Brightness", 60, "Text")
   y = y + 8
 
   -- Mics: one row each, with column headings
@@ -195,6 +196,9 @@ if Controls then
   local INVERT = Properties["Invert LED In"].Value
   local LATCHING = Properties["Button Reports"].Value == "Latching"
   local SET_LOGIC = Properties["Set Logic Mode"].Value
+  local KEEP_LIT = Properties["Keep LEDs Lit"].Value
+  -- LED brightness is fixed: 3 of 5 (60%). There is no dimming control.
+  local BRIGHTNESS = "3"
   local DEBUG = Properties["Debug"].Value
   local PORT, RECONNECT_S, KEEPALIVE_S, SILENT_S = 2202, 5, 10, 25
 
@@ -214,13 +218,15 @@ if Controls then
     { ctl = "led.muted.flashing", param = "LED_STATE_MUTED", state = "muted" },
     { ctl = "led.unmuted.on", param = "LED_STATE_UNMUTED", state = "unmuted" },
     { ctl = "led.unmuted.flashing", param = "LED_STATE_UNMUTED", state = "unmuted" },
-    { ctl = "led.brightness", param = "LED_BRIGHTNESS" },
   }
   local touched = {} -- param -> value to send
 
   -- A mute state's LED as the mic wants it: OFF, ON (solid) or FLASHING.
   local function ledState(which)
-    if not Controls["led." .. which .. ".on"].Boolean then return "OFF" end
+    if not Controls["led." .. which .. ".on"].Boolean then
+      if not KEEP_LIT then return "OFF" end
+      Controls["led." .. which .. ".on"].Boolean = true -- refused: the ring must stay lit
+    end
     return Controls["led." .. which .. ".flashing"].Boolean and "FLASHING" or "ON"
   end
   local function showLedState(which, v)
@@ -301,12 +307,23 @@ if Controls then
       if i == 1 and touched[param] == nil then
         if ctl == "muted" or ctl == "unmuted" then
           showLedState(ctl, v)
-        elseif ctl == "led.brightness" then
-          local n = tonumber(v); if n then Controls["led.brightness"].Value = n end
         else
           Controls[ctl].String = v
         end
       end
+    end
+
+    -- Keep LEDs Lit: put back a muted/unmuted LED that something turned off.
+    local function relight(param, v)
+      if not KEEP_LIT then return v end
+      local which = param == "LED_STATE_MUTED" and "muted" or param == "LED_STATE_UNMUTED" and "unmuted"
+      if which and v == "OFF" then
+        local want = touched[param] or "ON"
+        if want == "OFF" then want = "ON" end
+        m.send("SET " .. param .. " " .. want)
+        return want
+      end
+      return v
     end
 
     local handlers = {
@@ -325,9 +342,10 @@ if Controls then
       end,
       LED_COLOR_MUTED = function(v) look("led.muted.color", "LED_COLOR_MUTED", v) end,
       LED_COLOR_UNMUTED = function(v) look("led.unmuted.color", "LED_COLOR_UNMUTED", v) end,
-      LED_STATE_MUTED = function(v) look("muted", "LED_STATE_MUTED", v) end,
-      LED_STATE_UNMUTED = function(v) look("unmuted", "LED_STATE_UNMUTED", v) end,
-      LED_BRIGHTNESS = function(v) look("led.brightness", "LED_BRIGHTNESS", v) end,
+      LED_STATE_MUTED = function(v) look("muted", "LED_STATE_MUTED", relight("LED_STATE_MUTED", v)) end,
+      LED_STATE_UNMUTED = function(v) look("unmuted", "LED_STATE_UNMUTED", relight("LED_STATE_UNMUTED", v)) end,
+      -- Brightness is fixed: put it back if anything else changes it.
+      LED_BRIGHTNESS = function(v) if tonumber(v) ~= tonumber(BRIGHTNESS) then m.send("SET LED_BRIGHTNESS " .. BRIGHTNESS) end end,
       FLASH = function(v) C("identify").Boolean = v == "ON" end,
       -- The mic's own report of its mute LED (ON = showing muted), whatever drives it.
       DEV_MUTE_STATUS_LED_STATE = function(v) if not SEGMENTS then C("led.muted").Boolean = v == "ON" end end,
@@ -387,6 +405,7 @@ if Controls then
       C("last.error").String = ""
       updateSummary()
       if SET_LOGIC then m.send("SET MUTE_CONTROL_FUNC LOGIC") end
+      m.send("SET LED_BRIGHTNESS " .. BRIGHTNESS)
       local done = {}
       for _, l in ipairs(LOOK) do
         if touched[l.param] ~= nil and not done[l.param] then
@@ -479,15 +498,13 @@ if Controls then
       local v
       if l.state then
         v = ledState(l.state)
-      elseif l.choices then
+      else
         local s = trim(c.String):upper()
         for _, ch in ipairs(l.choices) do if ch == s then v = s end end
         if not v then
           for _, m in ipairs(mics) do Controls["mic." .. m.i .. ".last.error"].String = l.ctl .. ": " .. c.String .. " is not a valid choice" end
           return
         end
-      else
-        v = tostring(math.floor(c.Value))
       end
       touched[l.param] = v
       sendAll("SET " .. l.param .. " " .. v)

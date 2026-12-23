@@ -48,7 +48,7 @@ ok(socks[1].host == "192.0.2.21" and socks[1].port == 2202, "connects to TCP 220
 ok(M(1, "connected").Boolean and M(1, "status").Value == 0 and C("connected").Boolean, "connected")
 ok(has(1, "SET MUTE_CONTROL_FUNC LOGIC"), "puts the button in logic mode")
 ok(has(1, "SET DEV_LED_IN_STATE ON"), "LED follows the DSP (unmuted = LED-in ON)")
-ok(sets(1) == 2, "on connect only Logic mode and LED-in are set: the LED look is left alone")
+ok(sets(1) == 3 and has(1, "SET LED_BRIGHTNESS 3"), "on connect only Logic mode, brightness 3 and LED-in are set: colours are left alone")
 ok(not has(1, "SET DEVICE_AUDIO_MUTE ON") and not has(1, "SET DEVICE_AUDIO_MUTE OFF"), "mic audio never muted")
 ok(has(1, "GET DEVICE_AUDIO_MUTE") and has(1, "GET MODEL"), "reads status")
 
@@ -59,10 +59,17 @@ rep(1, "DEVICE_ID {MXA310-50b9bd                  }")
 rep(1, "MUTE_CONTROL_FUNC LOGIC")
 rep(1, "DEVICE_AUDIO_MUTE OFF")
 rep(1, "LED_COLOR_MUTED RED"); rep(1, "LED_COLOR_UNMUTED GREEN")
+clear()
 rep(1, "LED_STATE_MUTED ON"); rep(1, "LED_STATE_UNMUTED OFF"); rep(1, "LED_BRIGHTNESS 5")
+ok(has(1, "SET LED_STATE_UNMUTED ON"), "keep lit: an unmuted LED that is off is turned on (the lab mic's setting)")
+ok(not has(1, "SET LED_STATE_MUTED ON"), "a lit LED is left alone")
+ok(has(1, "SET LED_BRIGHTNESS 3"), "brightness put back to 3")
+clear()
+rep(1, "LED_BRIGHTNESS 3")
+ok(#socks[1].sent == 0, "brightness 3 is left alone")
 ok(M(1, "model").String == "MXA310" and M(1, "firmware").String == "6.6.0.3", "padded values trimmed")
 ok(M(1, "device.id").String == "MXA310-50b9bd" and M(1, "mute.control").String == "LOGIC", "device ID, mute control")
-ok(C("led.muted.color").String == "RED" and C("led.muted.on").Boolean and not C("led.unmuted.on").Boolean and C("led.brightness").Value == 5,
+ok(C("led.muted.color").String == "RED" and C("led.muted.on").Boolean and C("led.unmuted.on").Boolean and C("led.brightness") == nil,
   "LED controls show the mic's own settings")
 ok(not M(1, "muted").Boolean, "mic audio not muted")
 
@@ -110,8 +117,10 @@ Q.set("led.unmuted.on", "Boolean", true)
 ok(has(1, "SET LED_STATE_UNMUTED ON"), "unmuted LED turned on")
 Q.set("led.unmuted.flashing", "Boolean", true)
 ok(has(1, "SET LED_STATE_UNMUTED FLASHING"), "flashing")
+clear()
 Q.set("led.unmuted.on", "Boolean", false)
-ok(has(1, "SET LED_STATE_UNMUTED OFF"), "off, even while flashing is set")
+ok(has(1, "SET LED_STATE_UNMUTED FLASHING") and not has(1, "SET LED_STATE_UNMUTED OFF") and C("led.unmuted.on").Boolean,
+  "keep lit: turning the LED off is refused")
 rep(1, "LED_STATE_MUTED FLASHING")
 ok(C("led.muted.on").Boolean and C("led.muted.flashing").Boolean, "flashing reported as on + flashing")
 Q.set("mic.1.identify", "Boolean", true)
@@ -133,7 +142,7 @@ socks[1] = Q.tcp()
 Q.tcpEvent("Connected", nil, socks[1])
 ok(M(1, "connected").Boolean, "back online")
 ok(has(1, "SET LED_COLOR_UNMUTED CYAN"), "changed LED settings are re-sent on reconnect")
-ok(has(1, "SET LED_STATE_UNMUTED OFF") and not has(1, "SET LED_COLOR_MUTED RED"), "untouched LED settings are not")
+ok(has(1, "SET LED_STATE_UNMUTED FLASHING") and not has(1, "SET LED_COLOR_MUTED RED"), "untouched LED settings are not")
 local n0 = 0
 for _, x in ipairs(socks[1].sent) do if x:find("SET LED_STATE_UNMUTED") then n0 = n0 + 1 end end
 ok(n0 == 1, "an LED state is sent once, not once per toggle")
@@ -166,9 +175,7 @@ rep(1, "MUTE_BUTTON_STATUS OFF")
 
 clear()
 Q.set("led.muted.color", "String", "BLUE")
-Q.set("led.brightness", "Value", 3)
 ok(has(1, "SET LED_COLOR_MUTED BLUE") and has(2, "SET LED_COLOR_MUTED BLUE"), "colour set on every mic")
-ok(has(1, "SET LED_BRIGHTNESS 3") and has(2, "SET LED_BRIGHTNESS 3"), "brightness set on every mic")
 
 -- Only mic 1's reports fill the shared LED controls.
 start({ ["Mic Count"] = 2 })
@@ -192,7 +199,7 @@ rep(1, "1 CHAN_MUTE_STATUS_LED_STATE ON")
 ok(M(1, "led.muted").Boolean, "segment mute LED shown")
 
 start({ ["Set Logic Mode"] = false })
-ok(sets(1) == 1 and has(1, "SET DEV_LED_IN_STATE ON"), "Set Logic Mode off: mute control left alone")
+ok(sets(1) == 2 and not has(1, "SET MUTE_CONTROL_FUNC LOGIC"), "Set Logic Mode off: mute control left alone")
 
 start({ ["Button Reports"] = "Latching" })
 trig = C("mute.toggle").triggers
@@ -200,5 +207,13 @@ rep(1, "MUTE_BUTTON_STATUS OFF")
 ok(C("mute.toggle").triggers == trig, "no change, no press")
 rep(1, "MUTE_BUTTON_STATUS ON"); rep(1, "MUTE_BUTTON_STATUS OFF")
 ok(C("mute.toggle").triggers == trig + 2, "latching: each change is a press")
+
+-- Keep LEDs Lit off: LEDs may be turned off.
+start({ ["Keep LEDs Lit"] = false })
+clear()
+rep(1, "LED_STATE_UNMUTED OFF")
+ok(#socks[1].sent == 0 and not C("led.unmuted.on").Boolean, "keep lit off: an off LED is left off")
+Q.set("led.muted.on", "Boolean", false)
+ok(has(1, "SET LED_STATE_MUTED OFF"), "keep lit off: LED can be turned off")
 
 print(string.format("test_shure_mxa: %d checks passed", pass))
