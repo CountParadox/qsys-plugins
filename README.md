@@ -136,7 +136,7 @@ The mics never mute themselves. Each is put in Logic mode, so its button only re
 | Model | MXA310 or MXA320 (label only; both use the same commands) |
 | Mic Count | Number of mics (1-8). Enter each one's IP address on the plugin |
 | Lighting Style | Must match the mics' Light Ring *Lighting Style*. Ring uses `DEV_LED_IN_STATE`, Segments uses `CHAN_LED_IN_STATE` 1-4. It can't be set by command, so set it in the mic's web app or Shure Designer |
-| Invert LED In | Flip this if the ring shows the unmuted colour while the DSP is muted |
+| Invert LED In | Off by default: LED-in OFF shows the muted colour, as checked on an MXA310. Turn it on if the ring shows the unmuted colour while the DSP is muted |
 | Button Reports | Momentary (default): `MUTE_BUTTON_STATUS` goes ON on press and OFF on release. Latching: each change is one press |
 | Set Logic Mode | On (default): sets each mic's mute control to Logic on connect, so its button never mutes it. Status goes amber if a mic reports LOCAL |
 

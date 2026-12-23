@@ -9,7 +9,8 @@
 -- the button only reports presses (MUTE_BUTTON_STATUS) and the mic leaves its audio and LED
 -- alone. A press on any mic goes to the DSP through the plugin's pins; the DSP mutes further
 -- down the signal path and sends its mute state back, which sets the LED ring on every mic
--- (DEV_LED_IN_STATE, or CHAN_LED_IN_STATE for Segments lighting).
+-- (DEV_LED_IN_STATE, or CHAN_LED_IN_STATE for Segments lighting). On an MXA310 (firmware
+-- 6.6.0.3) LED-in OFF shows the muted colour and ON the unmuted colour.
 --
 --   UC Muted (input)         <- the DSP's mute state
 --   UC Mute Toggle (output)  -> pulses once per press on any mic
@@ -49,7 +50,8 @@ function GetProperties()
     { Name = "Mic Count", Type = "integer", Min = 1, Max = 8, Value = 1 },
     -- Must match the mics' Light Ring "Lighting Style" (set in the web app or Shure Designer).
     { Name = "Lighting Style", Type = "enum", Choices = { "Ring", "Segments" }, Value = "Ring" },
-    -- Flip if the ring shows the unmuted colour while the DSP is muted.
+    -- Flip if the ring shows the unmuted colour while the DSP is muted (the default, LED-in
+    -- OFF = muted, was checked on an MXA310).
     { Name = "Invert LED In", Type = "boolean", Value = false },
     -- Momentary: the mic reports ON while pressed and OFF on release (one press = ON).
     -- Latching: every change of MUTE_BUTTON_STATUS is one press.
@@ -275,9 +277,9 @@ if Controls then
       return ok
     end
 
-    -- ON shows the muted colour, OFF the unmuted colour (unless inverted).
+    -- OFF shows the muted colour, ON the unmuted colour (unless inverted).
     function m.setLedIn(muted)
-      local v = (muted ~= INVERT) and "ON" or "OFF"
+      local v = (muted ~= INVERT) and "OFF" or "ON"
       if SEGMENTS then
         for ch = 1, 4 do m.send("SET " .. ch .. " CHAN_LED_IN_STATE " .. v) end
       else
@@ -327,8 +329,9 @@ if Controls then
       LED_STATE_UNMUTED = function(v) look("unmuted", "LED_STATE_UNMUTED", v) end,
       LED_BRIGHTNESS = function(v) look("led.brightness", "LED_BRIGHTNESS", v) end,
       FLASH = function(v) C("identify").Boolean = v == "ON" end,
-      DEV_LED_IN_STATE = function(v) if not SEGMENTS then C("led.muted").Boolean = (v == "ON") ~= INVERT end end,
-      CHAN_LED_IN_STATE = function(v, ch) if SEGMENTS and ch == 1 then C("led.muted").Boolean = (v == "ON") ~= INVERT end end,
+      -- The mic's own report of its mute LED (ON = showing muted), whatever drives it.
+      DEV_MUTE_STATUS_LED_STATE = function(v) if not SEGMENTS then C("led.muted").Boolean = v == "ON" end end,
+      CHAN_MUTE_STATUS_LED_STATE = function(v, ch) if SEGMENTS and ch == 1 then C("led.muted").Boolean = v == "ON" end end,
     }
 
     local function onMessage(msg)
@@ -393,7 +396,7 @@ if Controls then
       end
       for _, q in ipairs({ "MODEL", "FW_VER", "DEVICE_ID", "MUTE_CONTROL_FUNC", "DEVICE_AUDIO_MUTE",
         "MUTE_BUTTON_STATUS", "LED_COLOR_MUTED", "LED_COLOR_UNMUTED", "LED_STATE_MUTED",
-        "LED_STATE_UNMUTED", "LED_BRIGHTNESS", SEGMENTS and "1 CHAN_LED_IN_STATE" or "DEV_LED_IN_STATE" }) do
+        "LED_STATE_UNMUTED", "LED_BRIGHTNESS", SEGMENTS and "1 CHAN_MUTE_STATUS_LED_STATE" or "DEV_MUTE_STATUS_LED_STATE" }) do
         m.send("GET " .. q)
       end
       m.setLedIn(ucMuted())

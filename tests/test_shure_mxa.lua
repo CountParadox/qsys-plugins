@@ -47,7 +47,7 @@ start()
 ok(socks[1].host == "192.0.2.21" and socks[1].port == 2202, "connects to TCP 2202")
 ok(M(1, "connected").Boolean and M(1, "status").Value == 0 and C("connected").Boolean, "connected")
 ok(has(1, "SET MUTE_CONTROL_FUNC LOGIC"), "puts the button in logic mode")
-ok(has(1, "SET DEV_LED_IN_STATE OFF"), "LED follows the DSP (unmuted)")
+ok(has(1, "SET DEV_LED_IN_STATE ON"), "LED follows the DSP (unmuted = LED-in ON)")
 ok(sets(1) == 2, "on connect only Logic mode and LED-in are set: the LED look is left alone")
 ok(not has(1, "SET DEVICE_AUDIO_MUTE ON") and not has(1, "SET DEVICE_AUDIO_MUTE OFF"), "mic audio never muted")
 ok(has(1, "GET DEVICE_AUDIO_MUTE") and has(1, "GET MODEL"), "reads status")
@@ -78,8 +78,8 @@ ok(#socks[1].sent == 0, "a press sends nothing to the mic: the LED waits for the
 
 -- DSP confirms -> LED goes to muted.
 Q.set("mute", "Boolean", true)
-ok(has(1, "SET DEV_LED_IN_STATE ON"), "LED shows muted when the DSP mutes")
-rep(1, "DEV_LED_IN_STATE ON")
+ok(has(1, "SET DEV_LED_IN_STATE OFF"), "LED shows muted when the DSP mutes (LED-in OFF)")
+rep(1, "DEV_MUTE_STATUS_LED_STATE ON")
 ok(M(1, "led.muted").Boolean, "LED state shown")
 rep(1, "MUTE_BUTTON_STATUS ON"); rep(1, "MUTE_BUTTON_STATUS OFF")
 ok(C("mute.request").Boolean == false and C("mute.toggle").triggers == trig + 2, "second press asks to unmute")
@@ -149,7 +149,7 @@ ok(not C("button").Boolean, "stale socket ignored")
 ---------------------------------------------------------------------------
 local n = start({ ["Mic Count"] = 2 }, true, { "192.168.100.202", "192.168.100.203" })
 ok(n == 2 and socks[1] and socks[2] and socks[1] ~= socks[2], "one connection per mic")
-ok(has(1, "SET DEV_LED_IN_STATE ON") and has(2, "SET DEV_LED_IN_STATE ON"), "both LEDs follow the DSP at start")
+ok(has(1, "SET DEV_LED_IN_STATE OFF") and has(2, "SET DEV_LED_IN_STATE OFF"), "both LEDs follow the DSP at start")
 ok(C("connected").Boolean, "all connected")
 
 trig = C("mute.toggle").triggers
@@ -159,7 +159,7 @@ ok(C("mute.toggle").triggers == trig + 1 and C("mute.request").Boolean == false,
 rep(2, "MUTE_BUTTON_STATUS OFF")
 clear()
 Q.set("mute", "Boolean", false)
-ok(has(1, "SET DEV_LED_IN_STATE OFF") and has(2, "SET DEV_LED_IN_STATE OFF"), "DSP state goes to every mic")
+ok(has(1, "SET DEV_LED_IN_STATE ON") and has(2, "SET DEV_LED_IN_STATE ON"), "DSP state goes to every mic")
 rep(1, "MUTE_BUTTON_STATUS ON")
 ok(C("mute.toggle").triggers == trig + 2 and C("mute.request").Boolean == true, "mic 1 press asks to mute")
 rep(1, "MUTE_BUTTON_STATUS OFF")
@@ -187,12 +187,12 @@ ok(C("mute.toggle").triggers == trig + 1, "press still reaches the DSP")
 -- Options
 ---------------------------------------------------------------------------
 start({ ["Invert LED In"] = true, ["Lighting Style"] = "Segments" }, true)
-ok(has(1, "SET 1 CHAN_LED_IN_STATE OFF") and has(1, "SET 4 CHAN_LED_IN_STATE OFF"), "segments, inverted")
-rep(1, "1 CHAN_LED_IN_STATE OFF")
-ok(M(1, "led.muted").Boolean, "inverted LED state shown")
+ok(has(1, "SET 1 CHAN_LED_IN_STATE ON") and has(1, "SET 4 CHAN_LED_IN_STATE ON"), "segments, inverted")
+rep(1, "1 CHAN_MUTE_STATUS_LED_STATE ON")
+ok(M(1, "led.muted").Boolean, "segment mute LED shown")
 
 start({ ["Set Logic Mode"] = false })
-ok(sets(1) == 1 and has(1, "SET DEV_LED_IN_STATE OFF"), "Set Logic Mode off: mute control left alone")
+ok(sets(1) == 1 and has(1, "SET DEV_LED_IN_STATE ON"), "Set Logic Mode off: mute control left alone")
 
 start({ ["Button Reports"] = "Latching" })
 trig = C("mute.toggle").triggers
