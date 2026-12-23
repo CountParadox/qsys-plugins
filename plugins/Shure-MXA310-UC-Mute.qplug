@@ -1,30 +1,31 @@
--- Shure MXA310 / MXA320 table array microphone plugin for Q-SYS, for syncing the mic's mute
--- button and LED with a UC engine (Teams Rooms, Zoom Rooms, a USB bridge, etc.).
+-- Shure MXA310 / MXA320 table array microphone plugin for Q-SYS: one or more mics whose mute
+-- buttons and LED rings are driven by a DSP or UC engine.
 --
--- Transport: the mic's TCP command strings on port 2202 ("< GET ... >", "< SET ... >",
--- "< REP ... >"). The mic pushes a REP whenever a parameter changes, so nothing is polled
--- except a keep-alive.
+-- Transport: each mic's TCP command strings on port 2202 ("< GET ... >", "< SET ... >",
+-- "< REP ... >"). Mics push a REP whenever a parameter changes, so nothing is polled except a
+-- keep-alive.
 --
--- This plugin does not talk to the UC engine. Wire its pins to whatever block does:
---   UC Muted (input)         <- the UC engine's mute state
---   UC Mute Toggle (output)  -> a trigger that toggles the UC mute, or
---   UC Mute Request (output) -> a toggle that sets the UC mute
+-- The mics never mute themselves. Each is put in Logic mode (MUTE_CONTROL_FUNC LOGIC), where
+-- the button only reports presses (MUTE_BUTTON_STATUS) and the mic leaves its audio and LED
+-- alone. A press on any mic goes to the DSP through the plugin's pins; the DSP mutes further
+-- down the signal path and sends its mute state back, which sets the LED ring on every mic
+-- (DEV_LED_IN_STATE, or CHAN_LED_IN_STATE for Segments lighting).
 --
--- Button modes:
---   Logic: the mic's button doesn't mute the mic. It only reports presses
---     (MUTE_BUTTON_STATUS), which the plugin passes to the UC engine. The LED is driven from
---     the UC mute state with DEV_LED_IN_STATE (or CHAN_LED_IN_STATE for Segments). This is
---     Shure's intended way to work with a control system.
---   Local: the button mutes the mic itself (DEVICE_AUDIO_MUTE). The plugin passes each change
---     made at the mic to the UC engine, and sets the mic's mute to follow the UC mute state.
+--   UC Muted (input)         <- the DSP's mute state
+--   UC Mute Toggle (output)  -> pulses once per press on any mic
+--   UC Mute Request (output) -> set to the mute state a press asks for
+--
+-- The plugin does not decide the LED's look. On connect it sends only Logic mode and the
+-- LED-in state. Colours, LED states and brightness are sent only once they are changed
+-- (by the DSP or a user), and from then on to every mic, including one that reconnects.
 
 PluginInfo = {
   Name = "Shure~MXA310/MXA320 UC Mute",
-  Version = "0.1.0",
-  BuildVersion = "0.1.0.0",
+  Version = "0.2.0",
+  BuildVersion = "0.2.0.0",
   Id = "5f5ba5f2-757b-4fd2-8802-ef2acba9fc28",
   Author = "qsys-plugins",
-  Description = "Shure MXA310/MXA320: mute status, mute button and LED colour synced with a UC engine's mute",
+  Description = "Shure MXA310/MXA320 (one or more): mute button presses to a DSP, LED ring driven by the DSP's mute state",
 }
 
 local COLOURS = {
@@ -39,58 +40,65 @@ function GetColor(props)
 end
 
 function GetPrettyName(props)
-  return "Shure " .. props["Model"].Value .. "\nUC Mute " .. PluginInfo.Version
+  local n = props["Mic Count"].Value
+  return "Shure " .. props["Model"].Value .. (n > 1 and (" x" .. n) or "") .. "\nUC Mute " .. PluginInfo.Version
 end
 
 function GetProperties()
   return {
     { Name = "Model", Type = "enum", Choices = { "MXA310", "MXA320" }, Value = "MXA310" },
-    { Name = "Button Mode", Type = "enum", Choices = { "Logic", "Local" }, Value = "Logic" },
-    -- Must match the mic's Light Ring "Lighting Style" (set in the mic's web app or Shure Designer).
+    { Name = "Mic Count", Type = "integer", Min = 1, Max = 8, Value = 1 },
+    -- Must match the mics' Light Ring "Lighting Style" (set in the web app or Shure Designer).
     { Name = "Lighting Style", Type = "enum", Choices = { "Ring", "Segments" }, Value = "Ring" },
-    -- Logic mode: also mute the mic's own audio when the UC engine is muted.
-    { Name = "Mic Audio Follows UC", Type = "boolean", Value = false },
-    -- Logic mode: flip if the LED shows the unmuted colour while the UC engine is muted.
+    -- Flip if the ring shows the unmuted colour while the DSP is muted.
     { Name = "Invert LED In", Type = "boolean", Value = false },
     -- Momentary: the mic reports ON while pressed and OFF on release (one press = ON).
     -- Latching: every change of MUTE_BUTTON_STATUS is one press.
     { Name = "Button Reports", Type = "enum", Choices = { "Momentary", "Latching" }, Value = "Momentary" },
-    -- Send the button mode and the LED settings below to the mic on every connect.
-    { Name = "Configure Mic", Type = "boolean", Value = true },
+    -- Put each mic in Logic mode on connect, so its button never mutes it.
+    { Name = "Set Logic Mode", Type = "boolean", Value = true },
     { Name = "Debug", Type = "boolean", Value = false },
   }
 end
 
-function GetControls(props)
-  local function led(name, pin) return { Name = name, ControlType = "Indicator", IndicatorType = "Led", UserPin = true, PinStyle = pin or "Output", Count = 1 } end
-  local function text(name, pin) return { Name = name, ControlType = "Indicator", IndicatorType = "Text", UserPin = pin ~= nil, PinStyle = pin, Count = 1 } end
-  local function combo(name) return { Name = name, ControlType = "Text", UserPin = true, PinStyle = "Both", Count = 1 } end
+local function micControls(i)
+  local p = "mic." .. i .. "."
+  local function led(name) return { Name = p .. name, ControlType = "Indicator", IndicatorType = "Led", UserPin = true, PinStyle = "Output", Count = 1 } end
+  local function text(name, pin) return { Name = p .. name, ControlType = "Indicator", IndicatorType = "Text", UserPin = pin ~= nil, PinStyle = pin, Count = 1 } end
   return {
-    { Name = "IPAddress", ControlType = "Text", UserPin = true, PinStyle = "Input", Count = 1 },
-    { Name = "Reconnect", ControlType = "Button", ButtonType = "Trigger", UserPin = true, PinStyle = "Input", Count = 1 },
-    { Name = "Status", ControlType = "Indicator", IndicatorType = "Status", UserPin = true, PinStyle = "Output", Count = 1 },
-    led("Online"),
-    text("DeviceModel"), text("Firmware"), text("DeviceID"), text("MuteControlFunc"),
-    text("LastError", "Output"),
-    -- Mic
-    led("MicMuted"),
-    { Name = "MicMute", ControlType = "Button", ButtonType = "Toggle", UserPin = true, PinStyle = "Both", Count = 1 },
-    led("ButtonPressed"),
-    led("LedMuted"),
-    -- UC engine
-    { Name = "UCMuted", ControlType = "Button", ButtonType = "Toggle", UserPin = true, PinStyle = "Input", Count = 1 },
-    { Name = "UCMuteToggle", ControlType = "Button", ButtonType = "Trigger", UserPin = true, PinStyle = "Output", Count = 1 },
-    { Name = "UCMuteRequest", ControlType = "Button", ButtonType = "Toggle", UserPin = true, PinStyle = "Output", Count = 1 },
-    -- LED settings
-    combo("MutedColour"), combo("UnmutedColour"), combo("MutedLedState"), combo("UnmutedLedState"),
-    { Name = "Brightness", ControlType = "Knob", ControlUnit = "Integer", Min = 0, Max = 5, UserPin = true, PinStyle = "Both", Count = 1 },
-    { Name = "Flash", ControlType = "Button", ButtonType = "Toggle", UserPin = true, PinStyle = "Both", Count = 1 },
+    { Name = p .. "ip.address", ControlType = "Text", UserPin = true, PinStyle = "Input", Count = 1 },
+    { Name = p .. "status", ControlType = "Indicator", IndicatorType = "Status", UserPin = true, PinStyle = "Output", Count = 1 },
+    led("connected"), led("muted"), led("button"), led("led.muted"),
+    { Name = p .. "identify", ControlType = "Button", ButtonType = "Toggle", UserPin = true, PinStyle = "Both", Count = 1 },
+    text("model"), text("firmware"), text("device.id"), text("mute.control"), text("last.error", "Output"),
   }
+end
+
+function GetControls(props)
+  local function combo(name) return { Name = name, ControlType = "Text", UserPin = true, PinStyle = "Both", Count = 1 } end
+  local c = {
+    { Name = "reconnect", ControlType = "Button", ButtonType = "Trigger", UserPin = true, PinStyle = "Input", Count = 1 },
+    { Name = "connected", ControlType = "Indicator", IndicatorType = "Led", UserPin = true, PinStyle = "Output", Count = 1 },
+    { Name = "button", ControlType = "Indicator", IndicatorType = "Led", UserPin = true, PinStyle = "Output", Count = 1 },
+    -- DSP
+    { Name = "mute", ControlType = "Button", ButtonType = "Toggle", UserPin = true, PinStyle = "Input", Count = 1 },
+    { Name = "mute.toggle", ControlType = "Button", ButtonType = "Trigger", UserPin = true, PinStyle = "Output", Count = 1 },
+    { Name = "mute.request", ControlType = "Button", ButtonType = "Toggle", UserPin = true, PinStyle = "Output", Count = 1 },
+    -- LED look, for every mic
+    combo("led.muted.color"), combo("led.unmuted.color"), combo("led.muted.state"), combo("led.unmuted.state"),
+    { Name = "led.brightness", ControlType = "Knob", ControlUnit = "Integer", Min = 0, Max = 5, UserPin = true, PinStyle = "Both", Count = 1 },
+  }
+  for i = 1, props["Mic Count"].Value do
+    for _, d in ipairs(micControls(i)) do c[#c + 1] = d end
+  end
+  return c
 end
 
 function GetControlLayout(props)
   local layout, graphics = {}, {}
-  local W, ROW, LBL = 380, 22, 150
+  local N = props["Mic Count"].Value
+  local ROW, LBL = 22, 150
+  local W = 600
   local y = 6
 
   local function box(title, rows)
@@ -98,367 +106,368 @@ function GetControlLayout(props)
       Position = { 4, y }, Size = { W, 26 + rows * ROW } }
     y = y + 24
   end
-  local function label(t)
-    graphics[#graphics + 1] = { Type = "Text", Text = t, HTextAlign = "Right", FontSize = 11,
-      Position = { 10, y }, Size = { LBL - 14, ROW - 4 } }
+  local function text(t, x, w, align)
+    graphics[#graphics + 1] = { Type = "Text", Text = t, HTextAlign = align or "Right", FontSize = 11,
+      Position = { x, y }, Size = { w, ROW - 4 } }
   end
-  local function ctl(name, pretty, x, w, style)
-    layout[name] = { PrettyName = pretty, Position = { x, y }, Size = { w, ROW - 4 }, Style = style }
+  local function ctl(name, pretty, x, w, style, legend)
+    layout[name] = { PrettyName = pretty, Position = { x, y }, Size = { w, ROW - 4 }, Style = style, Legend = legend }
   end
-  local function row(t, name, pretty, w, style)
-    label(t); ctl(name, pretty, LBL, w, style); y = y + ROW
+  local function row(t, name, pretty, w, style, legend)
+    text(t, 10, LBL - 14); ctl(name, pretty, LBL, w, style, legend); y = y + ROW
   end
 
-  box("Connection", 8)
-  label("IP Address"); ctl("IPAddress", "Setup~IP Address", LBL, 140, "Text")
-  ctl("Reconnect", "Setup~Reconnect", LBL + 150, 70, "Button"); layout["Reconnect"].Legend = "Reconnect"; y = y + ROW
-  row("Status", "Status", "Status", 220)
-  row("Online", "Online", "Online", 18, "Led")
-  row("Model", "DeviceModel", "Info~Model", 220)
-  row("Firmware", "Firmware", "Info~Firmware", 220)
-  row("Device ID", "DeviceID", "Info~Device ID", 220)
-  row("Mute control", "MuteControlFunc", "Info~Mute Control Function", 220)
-  row("Last error", "LastError", "Last Error", 220)
+  box("DSP", 5)
+  row("Mute (in)", "mute", "DSP~Mute (In)", 60, "Button")
+  row("Mute toggle (out)", "mute.toggle", "DSP~Mute Toggle (Out)", 60, "Button", "Toggle")
+  row("Mute request (out)", "mute.request", "DSP~Mute Request (Out)", 60, "Button")
+  row("Any button pressed", "button", "DSP~Button Pressed", 18, "Led")
+  row("All mics connected", "connected", "Connected", 18, "Led")
+  ctl("reconnect", "Reconnect", LBL + 40, 80, "Button", "Reconnect")
   y = y + 8
 
-  box("Microphone", 4)
-  row("Mic muted", "MicMuted", "Mic~Muted", 18, "Led")
-  row("Mic mute", "MicMute", "Mic~Mute", 60, "Button")
-  row("Button pressed", "ButtonPressed", "Mic~Button Pressed", 18, "Led")
-  row("LED shows muted", "LedMuted", "Mic~LED Shows Muted", 18, "Led")
+  box("LED (all mics)", 5)
+  row("Muted colour", "led.muted.color", "LED~Muted Color", 140, "ComboBox")
+  row("Unmuted colour", "led.unmuted.color", "LED~Unmuted Color", 140, "ComboBox")
+  row("Muted LED", "led.muted.state", "LED~Muted State", 140, "ComboBox")
+  row("Unmuted LED", "led.unmuted.state", "LED~Unmuted State", 140, "ComboBox")
+  row("Brightness (0-5)", "led.brightness", "LED~Brightness", 60, "Text")
   y = y + 8
 
-  box("UC Engine", 3)
-  row("UC muted (in)", "UCMuted", "UC~Muted (In)", 60, "Button")
-  row("Mute toggle (out)", "UCMuteToggle", "UC~Mute Toggle (Out)", 60, "Button")
-  row("Mute request (out)", "UCMuteRequest", "UC~Mute Request (Out)", 60, "Button")
+  -- Mics: one row each, with column headings
+  box("Mics", N + 1)
+  local cols = {
+    { "IP address", "ip.address", 110, "Text", "IP Address" },
+    { "Connected", "connected", 18, "Led" },
+    { "Status", "status", 150 },
+    { "Muted", "muted", 18, "Led", "Mic Muted" },
+    { "Pressed", "button", 18, "Led", "Button Pressed" },
+    { "LED muted", "led.muted", 18, "Led", "LED Shows Muted" },
+    { "Identify", "identify", 50, "Button", "Identify" },
+  }
+  local x = 60
+  for _, col in ipairs(cols) do
+    text(col[1], x, math.max(col[3], 50), "Left"); x = x + math.max(col[3], 50) + 6
+  end
+  y = y + ROW
+  for i = 1, N do
+    local p, g = "mic." .. i .. ".", "Mic " .. i .. "~"
+    text("Mic " .. i, 10, 44)
+    x = 60
+    for _, col in ipairs(cols) do
+      ctl(p .. col[2], g .. (col[5] or col[1]), x, col[3], col[4], col[2] == "identify" and "Flash" or nil)
+      x = x + math.max(col[3], 50) + 6
+    end
+    y = y + ROW
+  end
   y = y + 8
 
-  box("LED", 6)
-  row("Muted colour", "MutedColour", "LED~Muted Colour", 140, "ComboBox")
-  row("Unmuted colour", "UnmutedColour", "LED~Unmuted Colour", 140, "ComboBox")
-  row("Muted LED", "MutedLedState", "LED~Muted State", 140, "ComboBox")
-  row("Unmuted LED", "UnmutedLedState", "LED~Unmuted State", 140, "ComboBox")
-  row("Brightness (0-5)", "Brightness", "LED~Brightness", 60, "Text")
-  row("Flash (identify)", "Flash", "LED~Flash", 60, "Button")
-  layout["UCMuteToggle"].Legend = "Toggle"
-  layout["Flash"].Legend = "Flash"
+  box("Mic info", N + 1)
+  local info = {
+    { "Model", "model", 70 }, { "Firmware", "firmware", 70 }, { "Device ID", "device.id", 110 },
+    { "Mute ctl", "mute.control", 60, "Mute Control Function" }, { "Last error", "last.error", 200 },
+  }
+  x = 60
+  for _, col in ipairs(info) do text(col[1], x, col[3], "Left"); x = x + col[3] + 6 end
+  y = y + ROW
+  for i = 1, N do
+    local p, g = "mic." .. i .. ".", "Mic " .. i .. "~"
+    text("Mic " .. i, 10, 44)
+    x = 60
+    for _, col in ipairs(info) do
+      ctl(p .. col[2], g .. (col[4] or col[1]), x, col[3])
+      x = x + col[3] + 6
+    end
+    y = y + ROW
+  end
   return layout, graphics
 end
 
 if Controls then
-  local LOGIC = Properties["Button Mode"].Value == "Logic"
+  local N = Properties["Mic Count"].Value
   local SEGMENTS = Properties["Lighting Style"].Value == "Segments"
-  local FOLLOW = Properties["Mic Audio Follows UC"].Value
   local INVERT = Properties["Invert LED In"].Value
   local LATCHING = Properties["Button Reports"].Value == "Latching"
-  local CONFIGURE = Properties["Configure Mic"].Value
+  local SET_LOGIC = Properties["Set Logic Mode"].Value
   local DEBUG = Properties["Debug"].Value
-  local PORT, RECONNECT_S, KEEPALIVE_S, SILENT_S, SETTLE_S = 2202, 5, 10, 25, 3
+  local PORT, RECONNECT_S, KEEPALIVE_S, SILENT_S = 2202, 5, 10, 25
 
-  local function dbg(...) if DEBUG then print("[MXA]", ...) end end
   local function trim(s) return tostring(s or ""):match("^%s*(.-)%s*$") end
 
-  -- Global so the garbage collector never collects it mid-session.
-  MxaSock = nil
-  local generation = 0
-  local connected = false
-  local rx = ""
-  local lastRx = 0
-  local buttonDown = false
-  local pendingMute = nil   -- Local mode: mute value we set and whose REP hasn't arrived yet
-  local reconnectTimer, keepAlive, settleTimer = Timer.New(), Timer.New(), Timer.New()
+  -- Globals so the garbage collector never collects a socket mid-session.
+  MxaSocks = {}
 
-  Controls.MutedColour.Choices = COLOURS
-  Controls.UnmutedColour.Choices = COLOURS
-  Controls.MutedLedState.Choices = LED_STATES
-  Controls.UnmutedLedState.Choices = LED_STATES
-  -- Defaults for a new instance: Shure's own (red muted, green unmuted, solid, full brightness).
-  local function default(name, v) if trim(Controls[name].String) == "" then Controls[name].String = v end end
-  default("MutedColour", "RED"); default("UnmutedColour", "GREEN")
-  default("MutedLedState", "ON"); default("UnmutedLedState", "ON")
-  if CONFIGURE and Controls.Brightness.Value == 0 and trim(Controls.Brightness.String) == "" then Controls.Brightness.Value = 5 end
+  Controls["led.muted.color"].Choices = COLOURS
+  Controls["led.unmuted.color"].Choices = COLOURS
+  Controls["led.muted.state"].Choices = LED_STATES
+  Controls["led.unmuted.state"].Choices = LED_STATES
 
-  local function setStatus(code, t)
-    Controls.Status.Value = code
-    Controls.Status.String = t or ""
-    Controls.Online.Boolean = (code == 0 or code == 1)
-  end
-
-  local function send(cmd)
-    if not connected or not MxaSock then return false end
-    dbg("->", cmd)
-    local ok, err = pcall(function() MxaSock:Write("< " .. cmd .. " >") end)
-    if not ok then dbg("write failed", err) end
-    return ok
-  end
-
-  ---------------------------------------------------------------------------
-  -- Syncing the mic to the UC engine
-  ---------------------------------------------------------------------------
-  local function ucMuted() return Controls.UCMuted.Boolean end
-
-  local function setMicMute(on)
-    pendingMute = on
-    settleTimer:Stop()
-    settleTimer:Start(SETTLE_S)
-    send("SET DEVICE_AUDIO_MUTE " .. (on and "ON" or "OFF"))
-  end
-
-  -- Logic mode LED: ON shows the muted colour, OFF the unmuted colour (unless inverted).
-  local function setLedIn(muted)
-    local v = (muted ~= INVERT) and "ON" or "OFF"
-    if SEGMENTS then
-      for ch = 1, 4 do send("SET " .. ch .. " CHAN_LED_IN_STATE " .. v) end
-    else
-      send("SET DEV_LED_IN_STATE " .. v)
-    end
-  end
-
-  -- Bring the mic in line with the UC engine's mute state.
-  local function syncMic()
-    if not connected then return end
-    local m = ucMuted()
-    if LOGIC then
-      setLedIn(m)
-      if FOLLOW and Controls.MicMuted.Boolean ~= m then setMicMute(m) end
-    elseif Controls.MicMuted.Boolean ~= m or pendingMute ~= nil then
-      setMicMute(m)
-    end
-  end
-
-  -- Ask the UC engine to change its mute.
-  local function requestUC(muted)
-    dbg("UC request", muted)
-    Controls.UCMuteRequest.Boolean = muted
-    Controls.UCMuteToggle:Trigger()
-  end
-
-  ---------------------------------------------------------------------------
-  -- Messages from the mic
-  ---------------------------------------------------------------------------
-  local function onButton(on)
-    local was = buttonDown
-    buttonDown = on
-    Controls.ButtonPressed.Boolean = on
-    if not LOGIC then return end -- in Local mode the mic mutes itself; see DEVICE_AUDIO_MUTE
-    local press = LATCHING and (on ~= was) or (on and not was)
-    if press then requestUC(not ucMuted()) end
-  end
-
-  local function onDeviceMute(on)
-    Controls.MicMuted.Boolean = on
-    Controls.MicMute.Boolean = on
-    if pendingMute ~= nil then
-      if on == pendingMute then pendingMute = nil; settleTimer:Stop() end
-      return
-    end
-    -- Local mode: a change we didn't ask for was made at the mic (its button, or the web app).
-    if not LOGIC and on ~= ucMuted() then requestUC(on) end
-  end
-
-  local handlers = {
-    DEVICE_AUDIO_MUTE = function(v) onDeviceMute(v == "ON") end,
-    MUTE_BUTTON_STATUS = function(v) if v == "ON" or v == "OFF" then onButton(v == "ON") end end,
-    MODEL = function(v) Controls.DeviceModel.String = v end,
-    FW_VER = function(v) Controls.Firmware.String = v end,
-    DEVICE_ID = function(v) Controls.DeviceID.String = v end,
-    MUTE_CONTROL_FUNC = function(v)
-      Controls.MuteControlFunc.String = v
-      local want = LOGIC and "LOGIC" or "LOCAL"
-      if v ~= want then
-        setStatus(1, "Mic's mute control is " .. v .. ", plugin expects " .. want)
-      elseif Controls.Status.Value == 1 then
-        setStatus(0, "")
-      end
-    end,
-    LED_COLOR_MUTED = function(v) Controls.MutedColour.String = v end,
-    LED_COLOR_UNMUTED = function(v) Controls.UnmutedColour.String = v end,
-    LED_STATE_MUTED = function(v) Controls.MutedLedState.String = v end,
-    LED_STATE_UNMUTED = function(v) Controls.UnmutedLedState.String = v end,
-    LED_BRIGHTNESS = function(v) local n = tonumber(v); if n then Controls.Brightness.Value = n end end,
-    FLASH = function(v) Controls.Flash.Boolean = v == "ON" end,
-    DEV_MUTE_STATUS_LED_STATE = function(v) Controls.LedMuted.Boolean = v == "ON" end,
-    DEV_LED_IN_STATE = function(v) if LOGIC and not SEGMENTS then Controls.LedMuted.Boolean = (v == "ON") ~= INVERT end end,
-    CHAN_LED_IN_STATE = function(v, ch) if LOGIC and SEGMENTS and ch == 1 then Controls.LedMuted.Boolean = (v == "ON") ~= INVERT end end,
+  -- LED look settings. Only sent once changed (touched), then to every mic, on every connect.
+  local LOOK = {
+    { ctl = "led.muted.color", param = "LED_COLOR_MUTED", choices = COLOURS },
+    { ctl = "led.unmuted.color", param = "LED_COLOR_UNMUTED", choices = COLOURS },
+    { ctl = "led.muted.state", param = "LED_STATE_MUTED", choices = LED_STATES },
+    { ctl = "led.unmuted.state", param = "LED_STATE_UNMUTED", choices = LED_STATES },
+    { ctl = "led.brightness", param = "LED_BRIGHTNESS" },
   }
+  local touched = {} -- param -> value to send
 
-  local function onMessage(msg)
-    dbg("<-", msg)
-    local words = {}
-    for w in msg:gmatch("%S+") do words[#words + 1] = w end
-    if words[1] ~= "REP" then return end
-    if words[2] == "ERR" then
-      Controls.LastError.String = "Mic replied ERR (a command was rejected; check Lighting Style and mute control)"
-      return
-    end
-    local i, ch = 2, nil
-    if words[2] and words[2]:match("^%d+$") then ch = tonumber(words[2]); i = 3 end
-    local name = words[i]
-    if not name then return end
-    -- Value: the rest of the message, with any {padded} text unwrapped.
-    local rest = msg:match("^%s*REP%s+" .. (ch and "%d+%s+" or "") .. name:gsub("%p", "%%%0") .. "%s*(.-)%s*$") or ""
-    local braced = rest:match("^{(.*)}$")
-    local value = braced and trim(braced) or rest
-    local h = handlers[name]
-    if h then h(value, ch) end
+  local function ucMuted() return Controls.mute.Boolean end
+
+  -- Ask the DSP to change its mute.
+  local function requestUC(muted)
+    if DEBUG then print("[MXA] DSP request", muted) end
+    Controls["mute.request"].Boolean = muted
+    Controls["mute.toggle"]:Trigger()
   end
 
-  -- Splits "< ... >" frames. Text inside {braces} may contain anything but "}".
-  local function onData(data)
-    rx = rx .. data
-    lastRx = os.time()
-    while true do
-      local s = rx:find("<", 1, true)
-      if not s then rx = ""; return end
-      local pos, inBrace, e = s + 1, false, nil
-      while pos <= #rx do
-        local c = rx:sub(pos, pos)
-        if c == "{" then inBrace = true
-        elseif c == "}" then inBrace = false
-        elseif c == ">" and not inBrace then e = pos; break end
-        pos = pos + 1
+  local mics = {}
+
+  local function updateSummary()
+    local all, any = true, false
+    for _, m in ipairs(mics) do
+      all = all and m.connected
+      any = any or m.buttonDown
+    end
+    Controls.connected.Boolean = all
+    Controls.button.Boolean = any
+  end
+
+  ---------------------------------------------------------------------------
+  -- One mic
+  ---------------------------------------------------------------------------
+  local function newMic(i)
+    local p = "mic." .. i .. "."
+    local function C(name) return Controls[p .. name] end
+    local m = { i = i, generation = 0, connected = false, rx = "", lastRx = 0, buttonDown = false }
+    local reconnectTimer, keepAlive = Timer.New(), Timer.New()
+
+    local function dbg(...) if DEBUG then print("[MXA " .. i .. "]", ...) end end
+
+    local function setStatus(code, t)
+      C("status").Value = code
+      C("status").String = t or ""
+      C("connected").Boolean = (code == 0 or code == 1)
+    end
+
+    function m.send(cmd)
+      if not m.connected or not MxaSocks[i] then return false end
+      dbg("->", cmd)
+      local ok, err = pcall(function() MxaSocks[i]:Write("< " .. cmd .. " >") end)
+      if not ok then dbg("write failed", err) end
+      return ok
+    end
+
+    -- ON shows the muted colour, OFF the unmuted colour (unless inverted).
+    function m.setLedIn(muted)
+      local v = (muted ~= INVERT) and "ON" or "OFF"
+      if SEGMENTS then
+        for ch = 1, 4 do m.send("SET " .. ch .. " CHAN_LED_IN_STATE " .. v) end
+      else
+        m.send("SET DEV_LED_IN_STATE " .. v)
       end
-      if not e then
-        rx = rx:sub(s)
-        if #rx > 4096 then rx = "" end -- never grow without bound on garbage
+    end
+
+    local function onButton(on)
+      local was = m.buttonDown
+      m.buttonDown = on
+      C("button").Boolean = on
+      updateSummary()
+      local press = LATCHING and (on ~= was) or (on and not was)
+      if press then requestUC(not ucMuted()) end
+    end
+
+    -- The shared LED controls show mic 1's settings until they are changed in Q-SYS.
+    local function look(ctl, param, v)
+      if i == 1 and touched[param] == nil then
+        if ctl == "led.brightness" then
+          local n = tonumber(v); if n then Controls["led.brightness"].Value = n end
+        else
+          Controls[ctl].String = v
+        end
+      end
+    end
+
+    local handlers = {
+      MUTE_BUTTON_STATUS = function(v) if v == "ON" or v == "OFF" then onButton(v == "ON") end end,
+      DEVICE_AUDIO_MUTE = function(v) C("muted").Boolean = v == "ON" end,
+      MODEL = function(v) C("model").String = v end,
+      FW_VER = function(v) C("firmware").String = v end,
+      DEVICE_ID = function(v) C("device.id").String = v end,
+      MUTE_CONTROL_FUNC = function(v)
+        C("mute.control").String = v
+        if v == "LOCAL" then
+          setStatus(1, "Mute control is LOCAL: the button mutes the mic itself")
+        elseif C("status").Value == 1 then
+          setStatus(0, "")
+        end
+      end,
+      LED_COLOR_MUTED = function(v) look("led.muted.color", "LED_COLOR_MUTED", v) end,
+      LED_COLOR_UNMUTED = function(v) look("led.unmuted.color", "LED_COLOR_UNMUTED", v) end,
+      LED_STATE_MUTED = function(v) look("led.muted.state", "LED_STATE_MUTED", v) end,
+      LED_STATE_UNMUTED = function(v) look("led.unmuted.state", "LED_STATE_UNMUTED", v) end,
+      LED_BRIGHTNESS = function(v) look("led.brightness", "LED_BRIGHTNESS", v) end,
+      FLASH = function(v) C("identify").Boolean = v == "ON" end,
+      DEV_LED_IN_STATE = function(v) if not SEGMENTS then C("led.muted").Boolean = (v == "ON") ~= INVERT end end,
+      CHAN_LED_IN_STATE = function(v, ch) if SEGMENTS and ch == 1 then C("led.muted").Boolean = (v == "ON") ~= INVERT end end,
+    }
+
+    local function onMessage(msg)
+      dbg("<-", msg)
+      local words = {}
+      for w in msg:gmatch("%S+") do words[#words + 1] = w end
+      if words[1] ~= "REP" then return end
+      if words[2] == "ERR" then
+        C("last.error").String = "Mic replied ERR (a command was rejected; check Lighting Style and mute control)"
         return
       end
-      local msg = rx:sub(s + 1, e - 1)
-      rx = rx:sub(e + 1)
-      onMessage(msg)
+      local k, ch = 2, nil
+      if words[2] and words[2]:match("^%d+$") then ch = tonumber(words[2]); k = 3 end
+      local name = words[k]
+      if not name then return end
+      local rest = msg:match("^%s*REP%s+" .. (ch and "%d+%s+" or "") .. name:gsub("%p", "%%%0") .. "%s*(.-)%s*$") or ""
+      local braced = rest:match("^{(.*)}$")
+      local h = handlers[name]
+      if h then h(braced and trim(braced) or rest, ch) end
     end
-  end
 
-  ---------------------------------------------------------------------------
-  -- Connection
-  ---------------------------------------------------------------------------
-  local function configure()
-    send("SET MUTE_CONTROL_FUNC " .. (LOGIC and "LOGIC" or "LOCAL"))
-    send("SET LED_COLOR_MUTED " .. trim(Controls.MutedColour.String))
-    send("SET LED_COLOR_UNMUTED " .. trim(Controls.UnmutedColour.String))
-    send("SET LED_STATE_MUTED " .. trim(Controls.MutedLedState.String))
-    send("SET LED_STATE_UNMUTED " .. trim(Controls.UnmutedLedState.String))
-    send("SET LED_BRIGHTNESS " .. math.floor(Controls.Brightness.Value))
-  end
-
-  local function onConnected()
-    connected = true
-    rx, buttonDown, pendingMute = "", false, nil
-    lastRx = os.time()
-    setStatus(0, "")
-    Controls.LastError.String = ""
-    if CONFIGURE then configure() end
-    for _, p in ipairs({ "MODEL", "FW_VER", "DEVICE_ID", "MUTE_CONTROL_FUNC", "DEVICE_AUDIO_MUTE",
-      "MUTE_BUTTON_STATUS", "LED_COLOR_MUTED", "LED_COLOR_UNMUTED", "LED_STATE_MUTED",
-      "LED_STATE_UNMUTED", "LED_BRIGHTNESS", "DEV_MUTE_STATUS_LED_STATE" }) do
-      send("GET " .. p)
-    end
-    -- The mic answers GET DEVICE_AUDIO_MUTE before it sees our SET, so the SET is sent after
-    -- the GETs and the REP that matches it closes the settle window.
-    if LOGIC then
-      setLedIn(ucMuted())
-      if FOLLOW then setMicMute(ucMuted()) end
-    else
-      setMicMute(ucMuted())
-    end
-    keepAlive:Start(KEEPALIVE_S)
-  end
-
-  local function dropConnection()
-    generation = generation + 1
-    connected = false
-    keepAlive:Stop()
-    settleTimer:Stop()
-    pendingMute = nil
-    if buttonDown then buttonDown = false; Controls.ButtonPressed.Boolean = false end
-    local s = MxaSock
-    MxaSock = nil
-    if s then pcall(function() s:Disconnect() end) end
-  end
-
-  local function fail(t)
-    dbg(t)
-    dropConnection()
-    setStatus(4, t)
-    reconnectTimer:Stop()
-    reconnectTimer:Start(RECONNECT_S)
-  end
-
-  function Connect()
-    reconnectTimer:Stop()
-    dropConnection()
-    local host = trim(Controls.IPAddress.String)
-    if host == "" then setStatus(3, "Enter the mic's IP address"); return end
-    setStatus(5, "Connecting to " .. host)
-    local gen = generation
-    local s = TcpSocket.New()
-    MxaSock = s
-    s.ReadTimeout = 0
-    s.WriteTimeout = 0
-    s.EventHandler = function(sock, evt, err)
-      if gen ~= generation then return end
-      if evt == TcpSocket.Events.Connected then onConnected()
-      elseif evt == TcpSocket.Events.Data then
-        local n = sock.BufferLength
-        local d = n and n > 0 and sock:Read(n)
-        if d then onData(d) end
-      elseif evt == TcpSocket.Events.Closed then fail("Disconnected")
-      elseif evt == TcpSocket.Events.Error then fail("Connection error: " .. tostring(err))
-      elseif evt == TcpSocket.Events.Timeout then fail("Connection timed out")
+    -- Splits "< ... >" frames. Text inside {braces} may contain anything but "}".
+    local function onData(data)
+      m.rx = m.rx .. data
+      m.lastRx = os.time()
+      while true do
+        local s = m.rx:find("<", 1, true)
+        if not s then m.rx = ""; return end
+        local pos, inBrace, e = s + 1, false, nil
+        while pos <= #m.rx do
+          local c = m.rx:sub(pos, pos)
+          if c == "{" then inBrace = true
+          elseif c == "}" then inBrace = false
+          elseif c == ">" and not inBrace then e = pos; break end
+          pos = pos + 1
+        end
+        if not e then
+          m.rx = m.rx:sub(s)
+          if #m.rx > 4096 then m.rx = "" end -- never grow without bound on garbage
+          return
+        end
+        local msg = m.rx:sub(s + 1, e - 1)
+        m.rx = m.rx:sub(e + 1)
+        onMessage(msg)
       end
     end
-    local ok, err = pcall(function() s:Connect(host, PORT) end)
-    if not ok then fail("Connect failed: " .. tostring(err)) end
-  end
 
-  reconnectTimer.EventHandler = function() Connect() end
-  keepAlive.EventHandler = function()
-    if os.time() - lastRx > SILENT_S then fail("No reply from the mic"); return end
-    send("GET DEVICE_AUDIO_MUTE")
-  end
-  -- The mic never confirmed our mute change: show what it has and stop waiting.
-  settleTimer.EventHandler = function()
-    settleTimer:Stop()
-    if pendingMute ~= nil then
-      pendingMute = nil
-      Controls.LastError.String = "Mic did not confirm the mute change"
-      send("GET DEVICE_AUDIO_MUTE")
-    end
-  end
-
-  ---------------------------------------------------------------------------
-  -- Control handlers
-  ---------------------------------------------------------------------------
-  Controls.UCMuted.EventHandler = function(c)
-    Controls.UCMuteRequest.Boolean = c.Boolean -- so the next request is always a change
-    syncMic()
-  end
-
-  Controls.MicMute.EventHandler = function(c)
-    if not connected then Controls.MicMute.Boolean = Controls.MicMuted.Boolean; return end
-    setMicMute(c.Boolean)
-  end
-
-  local function sendChoice(ctl, param, choices)
-    Controls[ctl].EventHandler = function(c)
-      local v = trim(c.String):upper()
-      for _, ch in ipairs(choices) do
-        if ch == v then send("SET " .. param .. " " .. v); return end
+    local function onConnected()
+      m.connected = true
+      m.rx, m.buttonDown = "", false
+      m.lastRx = os.time()
+      setStatus(0, "")
+      C("last.error").String = ""
+      updateSummary()
+      if SET_LOGIC then m.send("SET MUTE_CONTROL_FUNC LOGIC") end
+      for _, l in ipairs(LOOK) do
+        if touched[l.param] ~= nil then m.send("SET " .. l.param .. " " .. touched[l.param]) end
       end
-      Controls.LastError.String = ctl .. ": " .. c.String .. " is not a valid choice"
+      for _, q in ipairs({ "MODEL", "FW_VER", "DEVICE_ID", "MUTE_CONTROL_FUNC", "DEVICE_AUDIO_MUTE",
+        "MUTE_BUTTON_STATUS", "LED_COLOR_MUTED", "LED_COLOR_UNMUTED", "LED_STATE_MUTED",
+        "LED_STATE_UNMUTED", "LED_BRIGHTNESS", SEGMENTS and "1 CHAN_LED_IN_STATE" or "DEV_LED_IN_STATE" }) do
+        m.send("GET " .. q)
+      end
+      m.setLedIn(ucMuted())
+      keepAlive:Start(KEEPALIVE_S)
+    end
+
+    local function drop()
+      m.generation = m.generation + 1
+      m.connected = false
+      keepAlive:Stop()
+      if m.buttonDown then m.buttonDown = false; C("button").Boolean = false end
+      local s = MxaSocks[i]
+      MxaSocks[i] = nil
+      if s then pcall(function() s:Disconnect() end) end
+      updateSummary()
+    end
+
+    local function fail(t)
+      dbg(t)
+      drop()
+      setStatus(4, t)
+      reconnectTimer:Stop()
+      reconnectTimer:Start(RECONNECT_S)
+    end
+
+    function m.connect()
+      reconnectTimer:Stop()
+      drop()
+      local host = trim(C("ip.address").String)
+      if host == "" then setStatus(3, "Enter the mic's IP address"); return end
+      setStatus(5, "Connecting to " .. host)
+      local gen = m.generation
+      local s = TcpSocket.New()
+      MxaSocks[i] = s
+      s.ReadTimeout = 0
+      s.WriteTimeout = 0
+      s.EventHandler = function(sock, evt, err)
+        if gen ~= m.generation then return end
+        if evt == TcpSocket.Events.Connected then onConnected()
+        elseif evt == TcpSocket.Events.Data then
+          local n = sock.BufferLength
+          local d = n and n > 0 and sock:Read(n)
+          if d then onData(d) end
+        elseif evt == TcpSocket.Events.Closed then fail("Disconnected")
+        elseif evt == TcpSocket.Events.Error then fail("Connection error: " .. tostring(err))
+        elseif evt == TcpSocket.Events.Timeout then fail("Connection timed out")
+        end
+      end
+      local ok, err = pcall(function() s:Connect(host, PORT) end)
+      if not ok then fail("Connect failed: " .. tostring(err)) end
+    end
+
+    reconnectTimer.EventHandler = function() m.connect() end
+    keepAlive.EventHandler = function()
+      if os.time() - m.lastRx > SILENT_S then fail("No reply from the mic"); return end
+      m.send("GET DEVICE_AUDIO_MUTE")
+    end
+
+    C("ip.address").EventHandler = function() m.connect() end
+    C("identify").EventHandler = function(c)
+      if not m.send("SET FLASH " .. (c.Boolean and "ON" or "OFF")) then c.Boolean = false end
+    end
+    return m
+  end
+
+  for i = 1, N do mics[i] = newMic(i) end
+
+  local function sendAll(cmd) for _, m in ipairs(mics) do m.send(cmd) end end
+
+  ---------------------------------------------------------------------------
+  -- Shared controls
+  ---------------------------------------------------------------------------
+  Controls.mute.EventHandler = function(c)
+    Controls["mute.request"].Boolean = c.Boolean -- so the next request is always a change
+    for _, m in ipairs(mics) do m.setLedIn(c.Boolean) end
+  end
+
+  for _, l in ipairs(LOOK) do
+    Controls[l.ctl].EventHandler = function(c)
+      local v
+      if l.choices then
+        local s = trim(c.String):upper()
+        for _, ch in ipairs(l.choices) do if ch == s then v = s end end
+        if not v then
+          for _, m in ipairs(mics) do Controls["mic." .. m.i .. ".last.error"].String = l.ctl .. ": " .. c.String .. " is not a valid choice" end
+          return
+        end
+      else
+        v = tostring(math.floor(c.Value))
+      end
+      touched[l.param] = v
+      sendAll("SET " .. l.param .. " " .. v)
     end
   end
-  sendChoice("MutedColour", "LED_COLOR_MUTED", COLOURS)
-  sendChoice("UnmutedColour", "LED_COLOR_UNMUTED", COLOURS)
-  sendChoice("MutedLedState", "LED_STATE_MUTED", LED_STATES)
-  sendChoice("UnmutedLedState", "LED_STATE_UNMUTED", LED_STATES)
-  Controls.Brightness.EventHandler = function(c) send("SET LED_BRIGHTNESS " .. math.floor(c.Value)) end
-  Controls.Flash.EventHandler = function(c) send("SET FLASH " .. (c.Boolean and "ON" or "OFF")) end
 
-  Controls.IPAddress.EventHandler = function() Connect() end
-  Controls.Reconnect.EventHandler = function() Connect() end
+  Controls.reconnect.EventHandler = function() for _, m in ipairs(mics) do m.connect() end end
 
-  Controls.UCMuteRequest.Boolean = ucMuted()
-  Connect()
+  Controls["mute.request"].Boolean = ucMuted()
+  for _, m in ipairs(mics) do m.connect() end
 end

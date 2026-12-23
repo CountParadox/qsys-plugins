@@ -35,6 +35,23 @@ function Ssh.New()
   socks[s.id] = s
   return s
 end
+-- Raw TCP, hex-encoded like SSH.
+TcpSocket = { Events = { Connected = "Connected", Reconnect = "Reconnect", Data = "Data",
+  Closed = "Closed", Error = "Error", Timeout = "Timeout" } }
+function TcpSocket.New()
+  nextId = nextId + 1
+  local s = { id = nextId, buffer = "", BufferLength = 0, tcp = true }
+  function s:Connect(host, port) out("TCPOPEN", self.id, host, tostring(port)) end
+  function s:Write(data) out("TCPSEND", self.id, (data:gsub(".", function(ch) return string.format("%02x", ch:byte()) end))) end
+  function s:Read(n)
+    local d = self.buffer:sub(1, n)
+    self.buffer = self.buffer:sub(n + 1); self.BufferLength = #self.buffer
+    return d
+  end
+  function s:Disconnect() out("TCPCLOSE", self.id) end
+  socks[s.id] = s
+  return s
+end
 -- GETs are only relayed with --http: some plugins send them as commands or heartbeats.
 local gets = {}
 HttpClient = {
@@ -57,7 +74,8 @@ end
 local sets = {}
 for k, v in pairs(props) do if k:sub(1, 1) == "@" then sets[k:sub(2)] = v; props[k] = nil end end
 Q.load(plugin, props)
-Controls.IPAddress.String = ip
+if Controls.IPAddress then Controls.IPAddress.String = ip
+elseif Controls["mic.1.ip.address"] then Controls["mic.1.ip.address"].String = ip end
 for k, v in pairs(sets) do Controls[k].String = tostring(v) end
 Q.run(plugin)
 
@@ -75,17 +93,19 @@ for line in io.lines() do
   local cmd, id, rest = line:match("^(%S+)%s*(%d*)%s?(.*)$")
   local s = socks[tonumber(id or "")]
   if cmd == "TICK" then Q.advance(tonumber(rest) or 0.05)
+  elseif cmd == "CONNECTED" and s and s.tcp then s.EventHandler(s, "Connected")
   elseif cmd == "CONNECTED" and s then s.Connected(s)
   elseif cmd == "DATA" and s then s.Data(s, rest)
   elseif cmd == "HEX" and s then
     s.buffer = s.buffer .. rest:gsub("%x%x", function(h) return string.char(tonumber(h, 16)) end)
     s.BufferLength = #s.buffer
-    s.Data(s)
+    if s.tcp then s.EventHandler(s, "Data") else s.Data(s) end
   elseif cmd == "HTTP" and gets[tonumber(id)] then
     local t, code, body = gets[tonumber(id)], rest:match("^(%d+) (.*)$")
     gets[tonumber(id)] = nil
     code = tonumber(code)
     t.EventHandler(t, code, body, code == 0 and "request failed" or "", {})
+  elseif cmd == "CLOSED" and s and s.tcp then s.EventHandler(s, "Closed")
   elseif cmd == "CLOSED" and s and s.Closed then s.Closed(s)
   elseif cmd == "SET" then
     local name, field, value = rest:match("^(%S+) (%S+) (.*)$")
