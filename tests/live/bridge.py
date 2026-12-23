@@ -7,6 +7,7 @@ prints the plugin's controls at the end. Python 3 standard library only.
 usage: python tests/live/bridge.py SECONDS PLUGIN IP [Prop=value ...] [@Control=value ...]
            [--at T "SET Control Field Value" | --at T "PRESS Control"] [--log] [--http]
 --http also relays the plugin's HTTP GETs. Some plugins use GETs for commands.
+Raw TCP sockets (TcpSocket) are always relayed.
 e.g.   python tests/live/bridge.py 20 plugins/Shelly-Gen2.qplug 192.168.1.20 \
            Switches=0 Inputs=0 "Presence Zones=1" Illuminance=true
 """
@@ -89,6 +90,19 @@ def main():
                 print(stamp(), f"socket {sid} closed: {e}", flush=True)
                 to_lua(f"CLOSED {sid}")
 
+    def tcp_reader(sid, s):
+        try:
+            while True:
+                d = s.recv(65536)
+                if not d: raise IOError("closed")
+                if show_log: print(stamp(), f"<{sid}", d.decode(errors="replace")[:300], flush=True)
+                to_lua(f"HEX {sid} {d.hex()}")
+        except Exception as e:
+            if sid in socks:
+                del socks[sid]
+                print(stamp(), f"socket {sid} closed: {e}", flush=True)
+                to_lua(f"CLOSED {sid}")
+
     def relay_get(rid, timeout, url):
         start = time.time()
         code, body = http_get(url, float(timeout))
@@ -111,6 +125,22 @@ def main():
                     threading.Thread(target=reader, args=(sid, s, buf), daemon=True).start()
                 except Exception as e:
                     print(stamp(), f"socket {sid} failed: {e}", flush=True); to_lua(f"CLOSED {sid}")
+            elif parts[0] == "TCPOPEN":
+                sid, host, port = line.split(" ")[1:4]
+                try:
+                    s = socket.create_connection((host, int(port)), timeout=5); s.settimeout(None); socks[sid] = s
+                    print(stamp(), f"socket {sid} open tcp://{host}:{port}", flush=True)
+                    to_lua(f"CONNECTED {sid}")
+                    threading.Thread(target=tcp_reader, args=(sid, s), daemon=True).start()
+                except Exception as e:
+                    print(stamp(), f"socket {sid} failed: {e}", flush=True); to_lua(f"CLOSED {sid}")
+            elif parts[0] == "TCPSEND":
+                s = socks.get(parts[1]); data = bytes.fromhex(parts[2])
+                if show_log: print(stamp(), f">{parts[1]}", data.decode(errors="replace")[:300], flush=True)
+                if s: s.sendall(data)
+            elif parts[0] == "TCPCLOSE":
+                s = socks.pop(parts[1], None)
+                if s: s.close()
             elif parts[0] == "SEND":
                 s = socks.get(parts[1])
                 if show_log: print(stamp(), f">{parts[1]}", parts[2][:300], flush=True)
